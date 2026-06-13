@@ -33,6 +33,7 @@ const Stages = {
   AGUARDANDO_HORA: 'aguardando_hora',
   AGUARDANDO_RECADO: 'aguardando_recado',
   CONFIRMACAO_CRITICA: 'confirmacao_critica',
+  AGUARDANDO_NOME_DEPENDENTE: 'aguardando_nome_dependente',
   
   // Área do Profissional
   AUTENTICACAO_PRO: 'autenticacao_area_profissional',

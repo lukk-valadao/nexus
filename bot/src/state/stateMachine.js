@@ -45,7 +45,15 @@ class ConversationStateMachine {
       return this.flows[Flows.PROFESSIONAL];
     }
 
-    if (session.etapa === Stages.AGUARDANDO_SERVICO || session.etapa === Stages.AGUARDANDO_PROFISSIONAL) {
+    if ([
+      Stages.AGUARDANDO_SERVICO,
+      Stages.AGUARDANDO_PROFISSIONAL,
+      Stages.AGUARDANDO_DATA,
+      Stages.AGUARDANDO_HORA,
+      Stages.CONFIRMACAO_CRITICA,
+      Stages.ASK_MORE_BOOKING,
+      Stages.AGUARDANDO_NOME_DEPENDENTE
+    ].includes(session.etapa)) {
       session.fluxo_atual = Flows.BOOKING;
       return this.flows[Flows.BOOKING];
     }
