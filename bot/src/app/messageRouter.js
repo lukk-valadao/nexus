@@ -96,10 +96,12 @@ class MessageRouter {
       return await next();
     });
 
-    // 3. Middleware de Carregamento de Sessão
+    // 3. Middleware de Carregamento e Persistência de Sessão
     pipeline.use(async (ctx, next) => {
       ctx.session = await ctx.sessionManager.loadSession(ctx.message.from);
-      return await next();
+      const res = await next();
+      await ctx.sessionManager.saveSession(ctx.message.from, ctx.session);
+      return res || ctx.response;
     });
 
     // 4. Middleware Interceptor de Comandos Globais (CommandHandler)
@@ -114,12 +116,6 @@ class MessageRouter {
         promptGuard: ctx.promptGuard
       });
       return await next();
-    });
-
-    // 6. Middleware de Persistência de Sessão (Executado no encerramento)
-    pipeline.use(async (ctx, next) => {
-      await ctx.sessionManager.saveSession(ctx.message.from, ctx.session);
-      return ctx.response;
     });
 
     return await pipeline.execute(context);

@@ -40,7 +40,7 @@ class ConversationStateMachine {
       return this.flows[Flows.CUSTOMER_RECOGNITION];
     }
 
-    if (session.etapa === Stages.AUTENTICACAO_PRO || session.etapa === Stages.SUBMENU_PRO) {
+    if (session.etapa === Stages.AUTENTICACAO_PRO || session.etapa === Stages.SUBMENU_PRO || session.etapa === Stages.RETORNO_PRO) {
       session.fluxo_atual = Flows.PROFESSIONAL;
       return this.flows[Flows.PROFESSIONAL];
     }

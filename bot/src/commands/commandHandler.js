@@ -28,6 +28,49 @@ class CommandHandler {
       return await next();
     }
 
+    const cleanText = text.toLowerCase().trim();
+    if (cleanText === '/pro' || cleanText === 'pro') {
+      const db = ctx.services?.db || ctx.sessionManager?.dbService || require('../services/DatabaseService');
+      
+      let professional = null;
+      try {
+        professional = await db.getProfessionalByWhatsApp(ctx.message.from);
+      } catch (err) {
+        console.error('[CommandHandler] Erro ao buscar profissional:', err.message);
+      }
+
+      if (!professional || professional.active === false || professional.user_active === false) {
+        ctx.response = {
+          responseText: '❌ Este número não está vinculado a nenhum profissional ativo.',
+          nextStage: session.etapa,
+          nextFlow: session.fluxo_atual,
+          handled: true
+        };
+        return ctx.response;
+      }
+
+      // Inicializa candidato profissional
+      session.contexto.professional_candidate = {
+        professional_id: professional.id,
+        professional_name: professional.name,
+        user_id: professional.user_id,
+        user_name: professional.user_name,
+        lookup_phone: ctx.message.from
+      };
+      
+      session.fluxo_atual = 'professional';
+      session.etapa = 'autenticacao_area_profissional';
+      session.contexto.auth_attempts = 0; // tentativas
+
+      ctx.response = {
+        responseText: `🔐 *Acesso do Profissional*\n\nOlá, *${professional.name}*.\nDigite sua senha profissional para abrir sua agenda.\n\n0️⃣ Voltar ao menu`,
+        nextStage: 'autenticacao_area_profissional',
+        nextFlow: 'professional',
+        handled: true
+      };
+      return ctx.response;
+    }
+
     const command = findCommand(text);
     if (command) {
       const result = command.execute(session);

@@ -38,6 +38,7 @@ const Stages = {
   // Área do Profissional
   AUTENTICACAO_PRO: 'autenticacao_area_profissional',
   SUBMENU_PRO: 'submenu_area_profissional',
+  RETORNO_PRO: 'aguardando_area_profissional_retorno',
   
   // Outros
   ASK_MORE_BOOKING: 'ask_more_booking',
