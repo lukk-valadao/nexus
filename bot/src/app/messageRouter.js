@@ -6,18 +6,22 @@
 
 const MessagePipeline = require('./messagePipeline');
 const { ProtectedStages } = require('../state/stateTypes');
-const { isGlobalCommand, executeGlobalCommand } = require('../commands/globalCommands');
+const CommandHandler = require('../commands/commandHandler');
+const NotificationBridge = require('../services/NotificationBridge');
 
 class MessageRouter {
   /**
    * @param {SessionManager} sessionManager
    * @param {ConversationStateMachine} stateMachine
    * @param {PromptGuardWrapper} promptGuard
+   * @param {NotificationBridge} [notificationBridge]
    */
-  constructor(sessionManager, stateMachine, promptGuard) {
+  constructor(sessionManager, stateMachine, promptGuard, notificationBridge) {
     this.sessionManager = sessionManager;
     this.stateMachine = stateMachine;
     this.promptGuard = promptGuard;
+    this.notificationBridge = notificationBridge || new NotificationBridge();
+    this.commandHandler = new CommandHandler(this.notificationBridge);
     this.filas_processamento = new Map();
   }
 
@@ -98,16 +102,9 @@ class MessageRouter {
       return await next();
     });
 
-    // 4. Middleware Interceptor de Comandos Globais
+    // 4. Middleware Interceptor de Comandos Globais (CommandHandler)
     pipeline.use(async (ctx, next) => {
-      const isProtected = ProtectedStages.has(ctx.session.etapa);
-      
-      // Se não for um estágio protegido e for um comando global, intercepta
-      if (!isProtected && isGlobalCommand(ctx.message.body)) {
-        ctx.response = executeGlobalCommand(ctx.message.body, ctx.session);
-        return ctx.response;
-      }
-      return await next();
+      return await this.commandHandler.handle(ctx, next);
     });
 
     // 5. Middleware de Roteamento da Máquina de Estados

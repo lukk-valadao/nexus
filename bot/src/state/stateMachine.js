@@ -65,10 +65,21 @@ class ConversationStateMachine {
       };
     }
 
+    const prevStage = session.etapa;
     const result = await handler.handle(session, message, context);
 
-    // Aplica transições de estado retornadas pelo fluxo
+    // Aplica transições de estado retornadas pelo fluxo e registra histórico de navegação
     if (result.nextStage) {
+      if (result.nextStage !== prevStage) {
+        if (!session.navigationStack) {
+          session.navigationStack = [];
+        }
+        // Evita duplicados adjacentes no histórico
+        const lastInStack = session.navigationStack[session.navigationStack.length - 1];
+        if (lastInStack !== prevStage) {
+          session.navigationStack.push(prevStage);
+        }
+      }
       session.etapa = result.nextStage;
     }
     if (result.nextFlow !== undefined) {
