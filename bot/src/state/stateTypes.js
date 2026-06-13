@@ -7,7 +7,7 @@
 const Flows = {
   ONBOARDING: 'onboarding',
   BOOKING: 'booking',
-  RETURNING_CUSTOMER: 'returning_customer',
+  CUSTOMER_RECOGNITION: 'customer_recognition',
   CUSTOMER_AREA: 'customer_area',
   PROFESSIONAL: 'professional',
   SALES: 'sales',
@@ -22,6 +22,9 @@ const Stages = {
   
   // Menu
   MENU: 'menu',
+  
+  // Reconhecimento de Cliente
+  AGUARDANDO_SUGESTAO_RECORRENTE: 'aguardando_sugestao_recorrente',
   
   // Agendamento
   AGUARDANDO_SERVICO: 'aguardando_servico',

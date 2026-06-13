@@ -17,6 +17,9 @@ class MockDbService {
   async saveSession(userId, session) {
     this.sessions.set(userId, session ? JSON.parse(JSON.stringify(session)) : null);
   }
+  async getCustomer(userId) {
+    return null;
+  }
 }
 
 test('SessionManager - Carregamento de sessão inicial', async () => {
@@ -26,7 +29,7 @@ test('SessionManager - Carregamento de sessão inicial', async () => {
   const session = await sessionManager.loadSession('user1');
   assert.equal(session.nome, null);
   assert.equal(session.etapa, Stages.INICIO);
-  assert.equal(session.fluxo_atual, null);
+  assert.equal(session.fluxo_atual, Flows.ONBOARDING);
   assert.ok(session.ultima_interacao <= Date.now());
 });
 

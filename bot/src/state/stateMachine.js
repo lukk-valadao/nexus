@@ -7,13 +7,15 @@ const { Flows, Stages } = require('./stateTypes');
 const OnboardingFlow = require('../flows/onboarding/onboardingFlow');
 const BookingFlow = require('../flows/booking/bookingFlow');
 const ProfessionalFlow = require('../flows/professionalArea/professionalFlow');
+const CustomerRecognitionFlow = require('../flows/customerRecognition/customerRecognitionFlow');
 
 class ConversationStateMachine {
   constructor() {
     this.flows = {
       [Flows.ONBOARDING]: new OnboardingFlow(),
       [Flows.BOOKING]: new BookingFlow(),
-      [Flows.PROFESSIONAL]: new ProfessionalFlow()
+      [Flows.PROFESSIONAL]: new ProfessionalFlow(),
+      [Flows.CUSTOMER_RECOGNITION]: new CustomerRecognitionFlow()
     };
   }
 
@@ -31,6 +33,11 @@ class ConversationStateMachine {
     if (session.etapa === Stages.INICIO || session.etapa === Stages.COLETAR_NOME) {
       session.fluxo_atual = Flows.ONBOARDING;
       return this.flows[Flows.ONBOARDING];
+    }
+
+    if (session.etapa === Stages.AGUARDANDO_SUGESTAO_RECORRENTE) {
+      session.fluxo_atual = Flows.CUSTOMER_RECOGNITION;
+      return this.flows[Flows.CUSTOMER_RECOGNITION];
     }
 
     if (session.etapa === Stages.AUTENTICACAO_PRO || session.etapa === Stages.SUBMENU_PRO) {

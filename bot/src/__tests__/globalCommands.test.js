@@ -18,6 +18,9 @@ class MockDbService {
   async saveSession(userId, session) {
     this.sessions.set(userId, session ? JSON.parse(JSON.stringify(session)) : null);
   }
+  async getCustomer(userId) {
+    return null;
+  }
 }
 
 test('GlobalCommands - menu fora de fluxo protegido reseta estado', async () => {

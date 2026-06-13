@@ -25,14 +25,25 @@ class SessionManager {
     let session = await this.dbService.getSession(userId);
 
     if (!session) {
-      // Retorna uma nova sessão com estado inicial padrão
-      session = {
-        nome: null,
-        etapa: Stages.INICIO,
-        fluxo_atual: null,
-        ultima_interacao: Date.now(),
-        contexto: {}
-      };
+      // 👤 Tenta recuperar dados do cadastro (Clientes registrados)
+      const customer = await this.dbService.getCustomer(userId);
+      if (customer && customer.name) {
+        session = {
+          nome: customer.name.split(' ')[0],
+          etapa: Stages.AGUARDANDO_SUGESTAO_RECORRENTE,
+          fluxo_atual: Flows.CUSTOMER_RECOGNITION,
+          ultima_interacao: Date.now(),
+          contexto: {}
+        };
+      } else {
+        session = {
+          nome: null,
+          etapa: Stages.INICIO,
+          fluxo_atual: Flows.ONBOARDING,
+          ultima_interacao: Date.now(),
+          contexto: {}
+        };
+      }
       return session;
     }
 
