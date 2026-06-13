@@ -25,7 +25,7 @@ const carregarConfigs = async () => {
 
 // === INICIALIZAR BOT ===
 const client = new Client({
-  authStrategy: new LocalAuth({ dataPath: ".wwebjs_auth" }),
+  authStrategy: new LocalAuth({ dataPath: ".nexus_wwebjs_auth" }),
   puppeteer: {
     headless: true,
     protocolTimeout: 180000,
@@ -211,7 +211,7 @@ client.on("disconnected", async () => {
 
   // === LIMPEZA DE LOCKS DO CHROMIUM ===
   console.log('🧹 Limpando travas de sessões anteriores...');
-  const sessionPath = path.join(__dirname, ".wwebjs_auth", "session");
+  const sessionPath = path.join(__dirname, ".nexus_wwebjs_auth", "session");
   if (fs.existsSync(sessionPath)) {
     const files = fs.readdirSync(sessionPath);
     files.forEach(file => {

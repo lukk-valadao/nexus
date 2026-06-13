@@ -2,6 +2,8 @@ services:
   db:
     image: postgres:15-alpine
     restart: always
+    ports:
+      - "${HOST_PORT_DB:-5433}:5432"
     env_file: .env
     environment:
       POSTGRES_USER: ${DB_USER:-whatabotz}
@@ -16,7 +18,7 @@ services:
       timeout: 5s
       retries: 5
     networks:
-      - whatabotz_net
+      - nexus_net
 
   api:
     build:
@@ -38,7 +40,7 @@ services:
       - .:/app/host_project:ro
       - ./packages:/packages:ro
     networks:
-      - whatabotz_net
+      - nexus_net
 
   bot:
     build:
@@ -46,7 +48,7 @@ services:
       dockerfile: Dockerfile
     restart: always
     volumes:
-      - ./bot/.wwebjs_auth:/app/.wwebjs_auth 
+      - ./bot/.nexus_wwebjs_auth:/app/.nexus_wwebjs_auth 
       - /etc/machine-id:/etc/machine-id:ro
       - /etc/machine-id:/var/lib/dbus/machine-id:ro
       - ./bot/config:/app/config
@@ -61,7 +63,7 @@ services:
       db:
         condition: service_healthy
     networks:
-      - whatabotz_net
+      - nexus_net
 
   frontend:
     build:
@@ -76,11 +78,19 @@ services:
     depends_on:
       - api
     networks:
-      - whatabotz_net
+      - nexus_net
+
+  redis:
+    image: redis:7-alpine
+    restart: always
+    ports:
+      - "${HOST_PORT_REDIS:-6380}:6379"
+    networks:
+      - nexus_net
 
 volumes:
   pgdata:
 
 networks:
-  whatabotz_net:
+  nexus_net:
     driver: bridge

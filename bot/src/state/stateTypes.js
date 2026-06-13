@@ -1,0 +1,55 @@
+/**
+ * stateTypes.js
+ * Centraliza os tipos de estados e fluxos conversacionais do Nexus
+ * para evitar strings mágicas ("magic strings").
+ */
+
+const Flows = {
+  ONBOARDING: 'onboarding',
+  BOOKING: 'booking',
+  RETURNING_CUSTOMER: 'returning_customer',
+  CUSTOMER_AREA: 'customer_area',
+  PROFESSIONAL: 'professional',
+  SALES: 'sales',
+  FALLBACK: 'fallback'
+};
+
+const Stages = {
+  // Onboarding
+  INICIO: 'inicio',
+  COLETAR_NOME: 'coletar_nome',
+  
+  // Menu
+  MENU: 'menu',
+  
+  // Agendamento
+  AGUARDANDO_SERVICO: 'aguardando_servico',
+  AGUARDANDO_PROFISSIONAL: 'aguardando_profissional',
+  AGUARDANDO_DATA: 'aguardando_data',
+  AGUARDANDO_HORA: 'aguardando_hora',
+  AGUARDANDO_RECADO: 'aguardando_recado',
+  CONFIRMACAO_CRITICA: 'confirmacao_critica',
+  
+  // Área do Profissional
+  AUTENTICACAO_PRO: 'autenticacao_area_profissional',
+  SUBMENU_PRO: 'submenu_area_profissional',
+  
+  // Outros
+  ASK_MORE_BOOKING: 'ask_more_booking',
+  MUDANDO_NOME: 'mudando_nome'
+};
+
+// Estados onde comandos globais (como menu, cancelar) devem ser ignorados
+// para evitar quebra de fluxo ou perda de dados digitados pelo usuário.
+const ProtectedStages = new Set([
+  Stages.COLETAR_NOME,
+  Stages.AGUARDANDO_RECADO,
+  Stages.CONFIRMACAO_CRITICA,
+  Stages.AUTENTICACAO_PRO
+]);
+
+module.exports = {
+  Flows,
+  Stages,
+  ProtectedStages
+};
