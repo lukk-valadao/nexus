@@ -18,6 +18,7 @@ const Stages = {
   // Onboarding
   INICIO: 'inicio',
   COLETAR_NOME: 'coletar_nome',
+  CONFIRMACAO_NOME: 'confirmacao_nome',
   
   // Menu
   MENU: 'menu',
