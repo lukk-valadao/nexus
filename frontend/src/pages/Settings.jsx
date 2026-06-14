@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback, memo, useMemo, useRef } from 'react';
-import { Save, Smartphone, Building2, ListTree, MapPin, RefreshCw, AlertCircle, CheckCircle2, ChevronDown, ChevronRight, ChevronUp, MessageSquare, Brain, Shield, Zap, Sliders, Code, Key, Terminal, Settings2, Activity, Trash2, Download, PlusCircle, Monitor, UserPlus, Sparkles, UserCheck, Briefcase, Scissors, Users, Calendar, Clock, DollarSign, ArrowRight, Upload, Lock, ShieldCheck, ShoppingBag, Maximize2 } from 'lucide-react';
+import { Save, Smartphone, Building2, ListTree, MapPin, RefreshCw, AlertCircle, CheckCircle2, ChevronDown, ChevronRight, ChevronUp, MessageSquare, Brain, Shield, Zap, Sliders, Code, Key, Terminal, Settings2, Activity, Trash2, Download, PlusCircle, Monitor, UserPlus, Sparkles, UserCheck, Briefcase, Scissors, Users, Calendar, Clock, DollarSign, ArrowRight, Upload, Lock, ShieldCheck, ShoppingBag, Maximize2, X } from 'lucide-react';
 
 import { API_URL, fetchWithAuth, getCurrentUser } from '../api';
 
@@ -470,7 +470,7 @@ const ServiceModal = memo(({ show, onClose, onSave, editingItem, form, setForm }
           <label className="text-[10px] font-black text-neutral-400 uppercase tracking-widest px-1">Descrição</label>
           <textarea
             rows={2}
-            value={form.description}
+            value={form.description || ''}
             onChange={(e) => setForm({ ...form, description: e.target.value })}
             className="w-full bg-[#0A0A0A] border border-[#262626] rounded-2xl px-6 py-4 focus:outline-none focus:border-emerald-500/50 text-white text-sm"
             placeholder="Breve descrição do trabalho do barbeiro..."
@@ -483,7 +483,7 @@ const ServiceModal = memo(({ show, onClose, onSave, editingItem, form, setForm }
             <input
               type="number"
               step="0.01"
-              value={form.price || ''}
+              value={form.price ?? ''}
               onChange={(e) => {
                 const val = e.target.value;
                 if (val === '' || /^\d*\.?\d*$/.test(val)) {
@@ -517,7 +517,7 @@ const ServiceModal = memo(({ show, onClose, onSave, editingItem, form, setForm }
             <span className="absolute right-6 top-1/2 -translate-y-1/2 text-neutral-400 font-bold">min</span>
             <input
               type="number"
-              value={form.duration_min || ''}
+              value={form.duration_min ?? ''}
               onChange={(e) => {
                 const val = e.target.value;
                 setForm({ ...form, duration_min: val === '' ? '' : parseInt(val) })
@@ -579,7 +579,7 @@ const ProductModal = memo(({ show, onClose, onSave, editingItem, form, setForm }
           <label className="text-[10px] font-black text-neutral-400 uppercase tracking-widest px-1">Descrição do Produto</label>
           <textarea
             rows={2}
-            value={form.description}
+            value={form.description || ''}
             onChange={(e) => setForm({ ...form, description: e.target.value })}
             className="w-full bg-[#0A0A0A] border border-[#262626] rounded-2xl px-6 py-4 focus:outline-none focus:border-emerald-500/50 text-white text-sm"
             placeholder="Ex: Fragrância suave, fixação forte, ideal para penteados curtos."
@@ -592,7 +592,7 @@ const ProductModal = memo(({ show, onClose, onSave, editingItem, form, setForm }
             <input
               type="number"
               step="0.01"
-              value={form.price || ''}
+              value={form.price ?? ''}
               onChange={(e) => {
                 const val = e.target.value;
                 if (val === '' || /^\d*\.?\d*$/.test(val)) {
@@ -624,7 +624,7 @@ const ProductModal = memo(({ show, onClose, onSave, editingItem, form, setForm }
             <span className="absolute right-6 top-1/2 -translate-y-1/2 text-neutral-400 font-bold">un</span>
             <input
               type="number"
-              value={form.stock || ''}
+              value={form.stock ?? ''}
               onChange={(e) => {
                 const val = e.target.value;
                 setForm({ ...form, stock: val === '' ? '' : parseInt(val) })
@@ -689,7 +689,7 @@ const UserModal = memo(({ show, onClose, onSave, editingItem, form, setForm, pro
             <label className="text-[10px] font-black text-neutral-400 uppercase tracking-widest px-1">E-mail (Opcional)</label>
             <input
               type="email"
-              value={form.email}
+              value={form.email || ''}
               onChange={(e) => setForm({ ...form, email: e.target.value })}
               className="w-full bg-[#0A0A0A] border border-[#262626] rounded-2xl px-6 py-4 focus:outline-none focus:border-emerald-500/50 text-white text-sm"
               placeholder="email@empresa.com"
@@ -1467,10 +1467,20 @@ export default function Settings() {
       const url = isEdit ? `${API_URL}/api/products/${editingItem.id}` : `${API_URL}/api/products`;
       const method = isEdit ? 'PUT' : 'POST';
 
+      const payload = {
+        name: productForm.name,
+        description: productForm.description || '',
+        price: productForm.price !== undefined && productForm.price !== '' ? Number(productForm.price) : 0,
+        stock: productForm.stock !== undefined && productForm.stock !== '' ? Number(productForm.stock) : 0,
+        commission_percent: productForm.commission_percent !== undefined && productForm.commission_percent !== '' && productForm.commission_percent !== null ? Number(productForm.commission_percent) : undefined,
+        active: productForm.active !== false,
+        show_in_bot: productForm.show_in_bot === true
+      };
+
       const res = await fetchWithAuth(url, {
         method,
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(productForm)
+        body: JSON.stringify(payload)
       });
 
       if (res.ok) {
@@ -1492,10 +1502,19 @@ export default function Settings() {
     setIsGestaoLoading(true);
     try {
       const newVal = !product.show_in_bot;
+      const payload = {
+        name: product.name,
+        description: product.description || '',
+        price: product.price !== undefined && product.price !== '' ? Number(product.price) : 0,
+        stock: product.stock !== undefined && product.stock !== '' ? Number(product.stock) : 0,
+        commission_percent: product.commission_percent !== undefined && product.commission_percent !== '' && product.commission_percent !== null ? Number(product.commission_percent) : undefined,
+        active: product.active !== false,
+        show_in_bot: newVal
+      };
       const res = await fetchWithAuth(`${API_URL}/api/products/${product.id}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...product, show_in_bot: newVal })
+        body: JSON.stringify(payload)
       });
 
       if (res.ok) {
@@ -1517,10 +1536,20 @@ export default function Settings() {
       const url = isEdit ? `${API_URL}/api/services/${editingItem.id}` : `${API_URL}/api/services`;
       const method = isEdit ? 'PUT' : 'POST';
 
+      const payload = {
+        name: serviceForm.name,
+        description: serviceForm.description || '',
+        price: serviceForm.price !== undefined && serviceForm.price !== '' ? Number(serviceForm.price) : 0,
+        duration_min: serviceForm.duration_min !== undefined && serviceForm.duration_min !== '' ? Number(serviceForm.duration_min) : 30,
+        category: serviceForm.category || 'serviço',
+        active: serviceForm.active !== false,
+        commission_percent: serviceForm.commission_percent !== undefined && serviceForm.commission_percent !== '' && serviceForm.commission_percent !== null ? Number(serviceForm.commission_percent) : undefined,
+      };
+
       const res = await fetchWithAuth(url, {
         method,
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(serviceForm)
+        body: JSON.stringify(payload)
       });
 
       if (res.ok) {

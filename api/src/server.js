@@ -2026,6 +2026,7 @@ app.get('/api/products', async (req, res) => {
         const result = await pool.query('SELECT *, selling_price as price, stock_quantity as stock FROM products ORDER BY name ASC');
         res.json(result.rows);
     } catch (err) {
+        console.error('[PRODUCTS ERROR] Failed to fetch products:', err);
         res.status(500).json({ error: 'Failed to fetch products.' });
     }
 });
@@ -2041,6 +2042,7 @@ app.post('/api/products', validateBody(productSchema), async (req, res) => {
         );
         res.status(201).json(result.rows[0]);
     } catch (err) {
+        console.error('[PRODUCTS ERROR] Failed to create product:', err);
         res.status(500).json({ error: 'Failed to create product.' });
     }
 });
@@ -2053,11 +2055,12 @@ app.put('/api/products/:id', validateBody(productSchema), async (req, res) => {
         const finalStock = stock_quantity !== undefined ? stock_quantity : stock;
         const result = await pool.query(
             'UPDATE products SET name = $1, description = $2, selling_price = $3, stock_quantity = $4, commission_percent = $5, show_in_bot = $6, active = $7, metadata = $8, updated_at = CURRENT_TIMESTAMP WHERE id = $9 RETURNING *, selling_price as price, stock_quantity as stock',
-            [name, description, finalPrice, finalStock, commission_percent, show_in_bot, active, JSON.stringify(metadata), id]
+            [name, description, finalPrice, finalStock, commission_percent, show_in_bot, active, JSON.stringify(metadata || {}), id]
         );
         if (result.rows.length === 0) return res.status(404).json({ error: 'Product not found.' });
         res.json(result.rows[0]);
     } catch (err) {
+        console.error('[PRODUCTS ERROR] Failed to update product:', err);
         res.status(500).json({ error: 'Failed to update product.' });
     }
 });
