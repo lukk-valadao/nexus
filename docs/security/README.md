@@ -1,10 +1,35 @@
 # Documentacao DevSecOps
 
-Esta pasta centraliza documentacao de seguranca, auditoria, hardening, arquitetura segura, testes e historico de implementacao do Barber Bot.
+Esta pasta centraliza documentacao de seguranca, auditoria, hardening, arquitetura segura, testes e historico de implementacao do Nexus.
 
 O objetivo e manter os materiais de seguranca fora da raiz do projeto, com rastreabilidade clara e uma ordem de leitura simples para desenvolvimento, auditoria e operacao.
 
-O conteudo desta pasta tambem alimenta o piloto [ShadowSec](../packages/shadowsec/README.md), que transforma os aprendizados deste projeto em uma camada reutilizavel de seguranca para outros sistemas.
+O conteudo desta pasta tambem alimenta o piloto [ShadowSec](../../packages/shadowsec/README.md), que transforma os aprendizados deste projeto em uma camada reutilizavel de seguranca para outros sistemas.
+
+## Relacao com ShadowSec
+
+ShadowSec nasceu da evolucao das praticas de seguranca aplicadas ao Barber Bot.
+
+A documentacao presente em `docs/security` representa a camada de conhecimento,
+processos e padroes operacionais.
+
+Os componentes implementados em packages/shadowsec representam a
+materializacao desses conceitos em codigo reutilizavel.
+
+Fluxo de evolucao:
+
+.sec
+  -> define praticas
+  -> valida resultados
+  -> identifica padroes
+
+ShadowSec
+  -> implementa os padroes
+  -> reutiliza os controles
+  -> distribui os mecanismos de seguranca
+
+Todo componente incorporado ao ShadowSec deve possuir rastreabilidade
+para uma necessidade documentada em `docs/security`.
 
 ## Manifesto Operacional
 
@@ -13,7 +38,7 @@ Neste projeto, **DevSecOps e pratica basica**. Nao tratamos seguranca como etapa
 ## Como Navegar
 
 ```text
-.sec/
+docs/security/
 ├── README.md
 ├── audit/              # Playbooks, materiais de auditoria e referencias do agente
 ├── guides/             # Guias praticos e politicas de seguranca
@@ -76,7 +101,7 @@ Neste projeto, **DevSecOps e pratica basica**. Nao tratamos seguranca como etapa
 ### Relatorios
 
 - [DevSecOps Summary](reports/devsecops-summary.md)
-- [DevSecOps Summary Visual](reports/devsecops-summary-visual.js)
+- [DevSecOps Summary Visual](../../scripts/security/devsecops-summary-visual.js)
 - [Final Delivery](reports/final-delivery.md)
 - [Oracle VPS Deploy Report](reports/oracle-vps-deploy-report.md)
 - [Security Audit Report](reports/security-audit-report.md)

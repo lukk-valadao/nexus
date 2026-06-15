@@ -5,6 +5,6 @@
   "description": "Repository-native security audit playbook and scanner for Antigravity workflows.",
   "scripts": {
     "security:audit": "node scripts/security-audit.js ../../..",
-    "security:audit:report": "node scripts/security-audit.js ../../.. > security-audit.json && node scripts/render-report.js security-audit.json > ../../reports/security-audit-report.md"
+    "security:audit:report": "node scripts/security-audit.js ../../.. > security-audit.json && node scripts/render-report.js security-audit.json > ../../../docs/security/reports/security-audit-report.md"
   }
 }

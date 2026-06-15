@@ -290,7 +290,7 @@ const pool = new Pool({
     user: process.env.DB_USER || 'whatabotz',
     host: process.env.DB_HOST || 'localhost',
     database: process.env.DB_NAME || 'whatabotz_data',
-    password: process.env.DB_PASSWORD || 'WBotz#Secure!2026', // ❌ VULNERÁVEL
+    password: process.env.DB_PASSWORD || '<REDACTED_SECRET>', // ❌ VULNERÁVEL
     port: process.env.DB_PORT || 5432,
 });
 

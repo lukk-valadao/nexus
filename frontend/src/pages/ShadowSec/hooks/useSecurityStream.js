@@ -1,18 +1,19 @@
 import { useEffect, useRef, useState } from 'react';
-import { API_URL, ADMIN_API_KEY } from '../../../api';
+import { API_URL, getAuthToken } from '../../../api';
 
 export function useSecurityStream(onSecurityEvent) {
   const [status, setStatus] = useState('connecting');
   const eventSourceRef = useRef(null);
 
   useEffect(() => {
-    if (!ADMIN_API_KEY) {
+    const token = getAuthToken();
+    if (!token) {
       setStatus('disabled');
       return undefined;
     }
 
     const url = new URL(`${API_URL}/api/events/stream`);
-    url.searchParams.append('api_key', ADMIN_API_KEY);
+    url.searchParams.append('token', token);
 
     const eventSource = new EventSource(url.toString());
     eventSourceRef.current = eventSource;

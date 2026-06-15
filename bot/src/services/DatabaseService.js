@@ -44,11 +44,16 @@ function createPhoneConflictError(owner) {
 
 class DatabaseService {
     constructor() {
+        const dbPassword = process.env.DB_PASSWORD;
+        if (!dbPassword) {
+            throw new Error('Missing required environment variable: DB_PASSWORD');
+        }
+
         this.pool = new Pool({
             user: process.env.DB_USER || 'whatabotz',
             host: process.env.DB_HOST || 'db',
             database: process.env.DB_NAME || 'whatabotz_data',
-            password: process.env.DB_PASSWORD || 'WBotz#Secure!2026',
+            password: dbPassword,
             port: process.env.DB_PORT || 5432,
         });
         this.sessionEncryption = this.createSessionEncryption();

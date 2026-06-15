@@ -154,10 +154,10 @@ app.use('/bot_assets', express.static('/app/bot_assets'));
 
 
 const pool = new Pool({
-    user: process.env.DB_USER || 'whatabotz',
+    user: process.env.DB_USER || '<REDACTED_SECRET>',
     host: process.env.DB_HOST || 'localhost',
-    database: process.env.DB_NAME || 'whatabotz_data',
-    password: process.env.DB_PASSWORD || 'WBotz#Secure!2026',
+    database: process.env.DB_NAME || '<REDACTED_SECRET>',
+    password: process.env.DB_PASSWORD || '<REDACTED_SECRET>',
     port: process.env.DB_PORT || 5432,
 });
 app.locals.pool = pool;
@@ -1013,4 +1013,3 @@ _No findings._
 - Verify whether raw queries are parameterized upstream.
 - Verify whether shared sanitization utilities are applied before dangerous HTML or LLM calls.
 - Verify token handling and public env variables in client bundles.
-

@@ -16,14 +16,14 @@
 - ✅ Plano de remediação de 20 dias
 
 ### 2. **Documentação de Produção** ✅
-```
-.sec/
-├── .sec/implementation/devsecops-barber-implementation.md    [Plano 20 dias detalhado]
-├── .sec/guides/quick-start.md                        [Guia rápido início]
-├── .sec/architecture/file-structure.md                     [Arquivos + checklist]
-├── .sec/guides/devsecops-security-base-guide.md      [Princípios DevSecOps]
-├── .sec/reports/security-audit-report.md              [Análise técnica]
-└── .sec/hardening/devsecops-guard-setup.md              [Pre-commit hooks]
+```text
+docs/security/
+├── implementation/devsecops-barber-implementation.md  [Plano 20 dias detalhado]
+├── guides/quick-start.md                              [Guia rapido de inicio]
+├── architecture/file-structure.md                     [Arquivos + checklist]
+├── guides/devsecops-security-base-guide.md            [Principios DevSecOps]
+├── reports/security-audit-report.md                   [Analise tecnica]
+└── hardening/devsecops-guard-setup.md                 [Pre-commit hooks]
 ```
 
 ### 3. **Código Seguro Pronto** ✅
@@ -103,9 +103,9 @@ Dia 20: Score 8/10 (0 críticas, 0 high)
 ### Passo 1: Leitura (30 min)
 ```bash
 # Abrir e ler (na ordem)
-1. .sec/reports/devsecops-summary.md
-2. .sec/guides/quick-start.md
-3. .sec/architecture/file-structure.md
+1. docs/security/reports/devsecops-summary.md
+2. docs/security/guides/quick-start.md
+3. docs/security/architecture/file-structure.md
 ```
 
 ### Passo 2: Setup (1h)

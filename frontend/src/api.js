@@ -1,5 +1,4 @@
 export const API_URL = window.location.origin;
-export const ADMIN_API_KEY = import.meta.env.VITE_API_KEY || '';
 
 const storage = window.sessionStorage;
 const legacyToken = localStorage.getItem('whatabotz_token');
@@ -11,21 +10,14 @@ if (legacyToken && !storage.getItem('whatabotz_token')) {
 
 export const fetchWithAuth = async (url, options = {}) => {
   const token = storage.getItem('whatabotz_token');
-  
+
   const headers = {
     'Content-Type': 'application/json',
     ...options.headers,
   };
 
-  // Se houver um token JWT, usamos ele (Prioridade para o Dashboard)
   if (token) {
     headers['Authorization'] = `Bearer ${token}`;
-  } else {
-    // Caso contrário, tentamos usar a API Key injetada no build (Fallback)
-    const apiKey = import.meta.env.VITE_API_KEY || '';
-    if (apiKey) {
-      headers['x-api-key'] = apiKey;
-    }
   }
 
   const response = await fetch(url, { ...options, headers });
@@ -71,3 +63,5 @@ export const getCurrentUser = () => {
   const user = storage.getItem('whatabotz_user');
   return user ? JSON.parse(user) : null;
 };
+
+export const getAuthToken = () => storage.getItem('whatabotz_token');

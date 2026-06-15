@@ -2,12 +2,17 @@ const fs = require('fs-extra');
 const path = require('path');
 const { Pool } = require('pg');
 
+const dbPassword = process.env.DB_PASSWORD;
+if (!dbPassword) {
+  throw new Error('Missing required environment variable: DB_PASSWORD');
+}
+
 // Configurações do Banco de Dados (usando defaults do .env)
 const pool = new Pool({
   user: process.env.DB_USER || 'whatabotz',
   host: process.env.DB_HOST || 'db',
   database: process.env.DB_NAME || 'whatabotz_data',
-  password: process.env.DB_PASSWORD || 'WBotz#Secure!2026',
+  password: dbPassword,
   port: parseInt(process.env.DB_PORT) || 5432,
 });
 

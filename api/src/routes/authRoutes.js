@@ -11,6 +11,9 @@ const { authLoginSchema } = require('../schemas/validations');
 const router = express.Router();
 
 const JWT_SECRET = process.env.JWT_SECRET;
+if (!JWT_SECRET) {
+  throw new Error('Missing required environment variable: JWT_SECRET');
+}
 
 // Hardcoded admin for now - TODO: Move to database
 const ADMIN_CREDENTIALS = {

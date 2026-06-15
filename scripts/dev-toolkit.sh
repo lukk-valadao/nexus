@@ -1,11 +1,12 @@
 #!/bin/bash
 # ==========================================================
-#    🛠️  WhataBotz - Utilitário Master do Desenvolvedor
+#    🛠️  Nexus - Utilitário Master do Desenvolvedor
 #    Versão 3.0 - Commercial & Distribution Ready
 # ==========================================================
 
 # Caminhos base
-BASE_DIR=$(cd "$(dirname "$0")" && pwd)
+SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
+BASE_DIR=$(cd "$SCRIPT_DIR/.." && pwd)
 CORE_DIR="$BASE_DIR"
 DEV_DIR="$BASE_DIR/.super"
 
@@ -77,9 +78,9 @@ EOF
         echo -e "${YELLOW}⚠️ Proxy definido, mas systemd não detectado. Pulando configuração automática do daemon.${RESET}"
     fi
 fi
-DB_USER=${DB_USER:-whatabotz}
-DB_NAME=${DB_NAME:-whatabotz_data}
-PROJECT_NAME=${PROJECT_NAME:-whatabotz_project}
+DB_USER=${DB_USER:-nexus}
+DB_NAME=${DB_NAME:-nexus_data}
+PROJECT_NAME=${PROJECT_NAME:-nexus}
 
 SCRIPT_ARG=$1
 
@@ -105,7 +106,7 @@ show_menu() {
     ║ ▓▓      ╚███╔███╔╝██████╔╝╚██████╔╝   ██║   ███████╗      ▓▓ ║
     ║ ▓▓       ╚══╝╚══╝ ╚═════╝  ╚═════╝    ╚═╝   ╚══════╝      ▓▓ ║
     ║ ▓▓                                                        ▓▓ ║
-    ║ ▓▓            WhataBotz TollKit Master v3.0               ▓▓ ║
+    ║ ▓▓              Nexus Toolkit Master v3.0                 ▓▓ ║
     ║ ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓ ║
     ╚══════════════════════════════════════════════════════════════╝
 EOF
@@ -441,20 +442,39 @@ gerar_instalador() {
     echo -e "${BLUE}🚚 Gerando arquivo de exportação para cliente...${RESET}"
     mkdir -p "$BASE_DIR/exports"
     TIMESTAMP=$(date +%Y%m%d)
-    ZIP_FILE="$BASE_DIR/exports/INSTALL_WHATA_${PROJECT_NAME}_${TIMESTAMP}.zip"
+    ZIP_FILE="$BASE_DIR/exports/INSTALL_NEXUS_${PROJECT_NAME}_${TIMESTAMP}.zip"
 
     cd "$BASE_DIR"
     zip -r -q "$ZIP_FILE" . \
         -x "*/node_modules/*" \
         -x "*.zip" \
+        -x "*.tar" \
+        -x "*.tar.gz" \
         -x "*.sql" \
+        -x "*.dump" \
+        -x "*.backup" \
         -x ".git/*" \
         -x "backups/*" \
         -x "exports/*" \
+        -x "logs/*" \
+        -x "*.log" \
         -x ".super/checkpoints/*" \
+        -x ".agents/*" \
+        -x ".codex/*" \
+        -x ".antigravitycli/*" \
+        -x ".sec/*" \
         -x "bot/.wwebjs_auth/*" \
+        -x "bot/.nexus_wwebjs_auth/*" \
+        -x "bot/.wwebjs_cache/*" \
+        -x ".wwebjs_auth/*" \
+        -x ".wwebjs_cache/*" \
         -x ".env" \
-        -x ".sec/audit/scanner/*"
+        -x ".env.*" \
+        -x "secrets/*" \
+        -x "scratch/*" \
+        -x "dist/*" \
+        -x "build/*" \
+        -x "scripts/security/scanner/security-audit.json"
 
     echo -e "${GREEN}✅ Instalador limpo gerado em: $ZIP_FILE${RESET}"
     echo -e "${YELLOW}⚠️  Lembre-se de fornecer um arquivo .env.example para o cliente.${RESET}"
@@ -464,14 +484,14 @@ gerar_instalador() {
 # --- AGENTE E JS ---
 executar_agente() {
     echo -e "${YELLOW}🤖 Iniciando Agente de Auditoria...${RESET}"
-    cd "$BASE_DIR/.sec/audit/scanner"
+    cd "$BASE_DIR/scripts/security/scanner"
     if [ ! -d "node_modules" ]; then
         echo "📦 Instalando dependências do agente..."
         npm install --quiet
     fi
     echo "🔍 Rodando auditoria de segurança..."
     npm run security:audit:report
-    echo -e "${GREEN}✅ Relatório gerado em: .sec/reports/security-audit-report.md${RESET}"
+    echo -e "${GREEN}✅ Relatório gerado em: docs/security/reports/security-audit-report.md${RESET}"
     pause
 }
 

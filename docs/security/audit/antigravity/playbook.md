@@ -31,7 +31,7 @@ Produce a markdown report with these sections:
    - **Voucher Integrity**: Randomness and exposure of `vouchers.json`.
 
 3. Run deterministic scan.
-   - Execute `npm run security:audit` inside `.sec/audit/scanner`.
+   - Execute `npm run security:audit` inside `scripts/security/scanner`.
 
 4. Validate findings.
    - Check if Docker commands are properly sanitized/hardcoded.
@@ -71,4 +71,4 @@ Produce a markdown report with these sections:
 - Verify whether the AI Bridge can be tricked into providing the activation menu without payment confirmation.
 
 ## Example agent request
-"Audit this repository using ANTIGRAVITY.md. Start with API, auth, secrets, and AI integration surfaces. Run the scanner, review the top findings manually, and generate .sec/reports/security-audit-report.md."
+"Audit this repository using ANTIGRAVITY.md. Start with API, auth, secrets, and AI integration surfaces. Run the scanner, review the top findings manually, and generate docs/security/reports/security-audit-report.md."

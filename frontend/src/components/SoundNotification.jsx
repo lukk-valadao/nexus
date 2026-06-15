@@ -1,6 +1,6 @@
 import React, { useEffect, useState, useRef, useCallback } from 'react';
 import { Volume2, VolumeX, Bell, MessageSquare, Calendar, Wifi, WifiOff } from 'lucide-react';
-import { API_URL, ADMIN_API_KEY } from '../api';
+import { API_URL, getAuthToken } from '../api';
 
 const SOUNDS = {
   NEW_LEAD: `${API_URL}/bot_assets/audio/message.mp3`,
@@ -46,7 +46,8 @@ export default function SoundNotification() {
   }, [playSound]);
 
   const connect = useCallback(() => {
-    if (!ADMIN_API_KEY) return;
+    const token = getAuthToken();
+    if (!token) return;
 
     // Fecha conexão anterior se houver
     if (eventSourceRef.current) {
@@ -55,7 +56,7 @@ export default function SoundNotification() {
 
     setSseStatus('connecting');
     const url = new URL(`${API_URL}/api/events/stream`);
-    url.searchParams.append('api_key', ADMIN_API_KEY);
+    url.searchParams.append('token', token);
 
     const es = new EventSource(url.toString());
     eventSourceRef.current = es;

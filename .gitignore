@@ -1,56 +1,77 @@
-# ====== SECURITY: Secrets & Auth ======
+# ====== ENV / SECRETS ======
 .env
 .env.*
-.env.local
-.env.*.local
-.env.*.example
+!.env.example
+!.env.*.example
 *.vault
 secrets.json
 private_key*
 secret*
 *.key
-*.pem
-JWT_SECRET
-DB_PASSWORD
-OPENROUTER_API_KEY
 
-# ====== SESSION & AUTH ======
+# ====== DEPENDENCIES / BUILDS ======
+node_modules/
+**/node_modules/
+dist/
+**/dist/
+build/
+**/build/
+.cache/
+.direnv/
+.next/
+.nuxt/
+coverage/
+*.tgz
+
+# ====== LOGS / RUNTIME ======
+logs/
+**/logs/
+uploads/
+tmp/
+*.log
+npm-debug.log*
+yarn-debug.log*
+security-report.json
+security-audit.json
+.data/
+pgdata/
+.pid
+*.tmp
+.backup/
+*.bak
+
+# ====== DATABASE / BACKUPS ======
+backups/
+*.sql
+*.dump
+*.backup
+*.sqlite
+*.sqlite3
+
+# ====== WHATSAPP SESSIONS ======
+bot/.nexus_wwebjs_auth/
+bot/.wwebjs_auth/
+bot/.wwebjs_cache/
 **/.wwebjs_auth/
 **/.wwebjs_cache/
 .wwebjs_auth_backup/
 .session.lock
 **/session_*.json
 
-# ====== BUILD & DEPENDENCIES ======
-**/node_modules/
-**/dist/
-dist/
-**/build/
-.next/
-.nuxt/
-coverage/
-package-lock.json
-*.tgz
+# ====== LOCAL TOOLING ======
+.agents/
+.codex/
+.antigravitycli/
+.super/
+.claude/
+.openclaude/
 
-# ====== LOGS & REPORTS ======
-**/reports/
-!.sec/reports/
-!.sec/reports/**
-**/logs/
-logs/
-uploads/
-tmp/
-backups/
-*.log
-npm-debug.log*
-yarn-debug.log*
-security-report.json
-*.sql
-*.dump
-*.sqlite
-*.sqlite3
+# ====== ARCHIVES ======
+*.zip
+*.tar
+*.tar.gz
 
-# ====== OS & IDE ======
+# ====== OS / IDE ======
 .DS_Store
 Thumbs.db
 .vscode/
@@ -59,26 +80,6 @@ Thumbs.db
 *.swo
 *.iml
 
-# ====== RUNTIME & TEMP ======
-.data/
-pgdata/
-.pid
-*.tmp
-.backup/
-*.bak
-.super/
-.claude/
-.openclaude/
-DEPLOY_ROTEIRO.md
-implementos-shadowsec.md
-futuro.txt
-
-# ====== INTERNAL (DevSecOps) ======
-docs/WhataBotz_Arquitetura.md
+# ====== INTERNAL / TEMP ======
 keygen/
-limpar_banco.sh
-exportar_cliente.sh
-
-# ====== GIT ======
-.git
-.gitignore
+scripts/security/scanner/security-audit.json

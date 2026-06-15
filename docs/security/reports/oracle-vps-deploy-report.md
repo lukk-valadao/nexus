@@ -2,15 +2,15 @@
 
 ## Atualizacao de Producao - 01 de junho de 2026
 
-**Data:** 01 de junho de 2026  
-**Branch:** `master`  
-**Commit anterior:** `65c8a99`  
-**Commit publicado:** `8249cf1`  
+**Data:** 01 de junho de 2026
+**Branch:** `master`
+**Commit anterior:** `65c8a99`
+**Commit publicado:** `8249cf1`
 **Escopo:** QR Code atualizado + implementacao da fila de barbeiros no frontend e backend.
 
 ### Resumo Executivo
 
-- Codigo atualizado no GitHub e sincronizado na VPS com `git pull origin master`.
+- Codigo atualizado no GitHub e sincronizado no host de deploy com `git pull origin master`.
 - Frontend rebuildado sem cache para evitar artefato antigo.
 - API e bot rebuildados para alinhar endpoints e fluxo de fila com o frontend.
 - Stack final em execucao com `db`, `api`, `bot` e `frontend` saudaveis.
@@ -23,8 +23,8 @@
   - `vkbot-bot-1` `Up`
   - `vkbot-frontend-1` `Up`
 - Validacao HTTP:
-  - `http://204.216.140.213:8000/` respondeu `200`
-  - `http://204.216.140.213:8001/` respondeu conforme regra de autenticacao (401 sem credencial)
+  - `http://<EC2_ELASTIC_IP>:8000/` respondeu `200`
+  - `http://<EC2_ELASTIC_IP>:8001/` respondeu conforme regra de autenticacao (401 sem credencial)
 - Validacao funcional da fila (com `x-api-key`):
   - `GET /api/professionals/queue-status` -> `200`
   - `GET /api/attendance-queue/today` -> `200`
@@ -36,14 +36,14 @@ Durante o backup pre-deploy, o comando usando `-U postgres` falhou porque essa r
 **Correcao aplicada no procedimento operacional:**
 
 - usar o usuario e banco reais da stack:
-  - `pg_dump -U whatabotz -d whatabotz_data`
+  - `pg_dump -U <DEPLOY_USER> -d <PROJECT_PATH>`
 
 Este ajuste deve ser considerado padrao para os proximos deploys nessa VPS.
 
-**Data:** 27 de maio de 2026  
-**Ambiente de destino:** Oracle Cloud VPS Ubuntu 22.04  
-**IP publico:** `204.216.140.213`  
-**Modelo de deploy:** Docker Compose  
+**Data:** 27 de maio de 2026
+**Ambiente de destino:** Oracle Cloud VPS Ubuntu 22.04
+**IP publico:** `<EC2_ELASTIC_IP>`
+**Modelo de deploy:** Docker Compose
 **Projeto:** Barber Bot + ShadowSec
 
 ## Proposito
@@ -143,7 +143,7 @@ O clone do repositorio por HTTPS foi bloqueado porque o repositorio exigia auten
 **Solucao**
 
 - geracao de uma deploy key dedicada na VPS
-- configuracao de `~/.ssh/config` para GitHub
+- configuracao de `<PROJECT_PATH>/.ssh/config` para GitHub
 - cadastro da chave publica como deploy key do repositorio
 - validacao com `ssh -T git@github.com`
 - clone do repositorio por SSH
@@ -166,8 +166,8 @@ O arquivo `.env.example` era valido como template, mas nao estava pronto para pr
 - criacao do `.env` a partir de `.env.example`
 - definicao de:
   - `NODE_ENV=production`
-  - `FRONTEND_URL=http://204.216.140.213:8000`
-  - `API_URL=http://204.216.140.213:8001`
+  - `FRONTEND_URL=http://<EC2_ELASTIC_IP>:8000`
+  - `API_URL=http://<EC2_ELASTIC_IP>:8001`
   - `HOST_PORT_FRONTEND=8000`
   - `HOST_PORT_API=8001`
 - geracao de secrets fortes na propria VPS para:
@@ -281,8 +281,8 @@ Depois da liberacao da security list da Oracle, o frontend ficou acessivel exter
 
 Depois da estabilizacao:
 
-- frontend rodando em `http://204.216.140.213:8000`
-- API rodando em `http://204.216.140.213:8001`
+- frontend rodando em `http://<EC2_ELASTIC_IP>:8000`
+- API rodando em `http://<EC2_ELASTIC_IP>:8001`
 - PostgreSQL saudavel
 - bot rodando e aguardando pareamento por QR Code
 - stack Docker reconstruida e operacional

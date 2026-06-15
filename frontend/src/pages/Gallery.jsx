@@ -145,7 +145,7 @@ export default function Gallery() {
                         <div className="relative group aspect-square rounded-xl overflow-hidden bg-white/5 border border-white/10">
                             {(corte.imagem_url || corte.tempUrl) ? (
                                 <img 
-                                    src={corte.tempUrl || `${import.meta.env.VITE_API_URL.replace('/api', '')}${corte.imagem_url}`} 
+                                    src={corte.tempUrl || `${(import.meta.env.VITE_API_URL || '/api').replace('/api', '')}${corte.imagem_url}`}
                                     className="w-full h-full object-cover" 
                                     alt={corte.nome} 
                                 />

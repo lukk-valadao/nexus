@@ -60,7 +60,7 @@ Print this and check off as you progress. Estimate: **20 working days**
 
 - [ ] Create passwords file
   ```bash
-  echo "WBotz#Secure!2026" > passwords.txt
+  echo "<REDACTED_SECRET>" > passwords.txt
   ```
 
 - [ ] Run BFG
@@ -904,4 +904,3 @@ Date: ___/___/___
 ---
 
 **Next Step:** Setup [.sec/hardening/devsecops-guard-setup.md](../hardening/devsecops-guard-setup.md) to automate security checks!
-

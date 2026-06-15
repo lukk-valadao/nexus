@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Routes, Route, useLocation, useNavigate } from 'react-router-dom';
-import { Eye, EyeOff, Shield } from 'lucide-react';
+import { Shield } from 'lucide-react';
 import { Sidebar } from './components/Sidebar';
 import Dashboard from './pages/Dashboard';
 import Appointments from './pages/Appointments';
@@ -41,10 +41,6 @@ export default function App() {
   const isLoginPage = window.location.pathname === '/login';
   const [shadowSecUnlocked, setShadowSecUnlocked] = useState(false);
   const [showShadowSecModal, setShowShadowSecModal] = useState(false);
-  const [shadowSecPasswordInput, setShadowSecPasswordInput] = useState('');
-  const [shadowSecError, setShadowSecError] = useState('');
-  const [showPassword, setShowPassword] = useState(false);
-  const expectedPassword = import.meta.env.VITE_SHADOWSEC_ACCESS_PASSWORD;
 
   useEffect(() => {
     if (!showShadowSecModal) return undefined;
@@ -70,16 +66,10 @@ export default function App() {
 
   const openShadowSecModal = () => {
     setShowShadowSecModal(true);
-    setShadowSecPasswordInput('');
-    setShadowSecError('');
-    setShowPassword(false);
   };
 
   const closeShadowSecModal = () => {
     setShowShadowSecModal(false);
-    setShadowSecPasswordInput('');
-    setShadowSecError('');
-    setShowPassword(false);
     if (location.pathname === '/shadowsec' && !shadowSecUnlocked) {
       navigate('/', { replace: true });
     }
@@ -88,21 +78,8 @@ export default function App() {
   const handleShadowSecUnlock = (event) => {
     event.preventDefault();
 
-    if (!expectedPassword) {
-      setShadowSecError('A senha de acesso do ShadowSec nao foi configurada no ambiente.');
-      return;
-    }
-
-    if (shadowSecPasswordInput !== expectedPassword) {
-      setShadowSecError('Senha incorreta');
-      return;
-    }
-
     setShadowSecUnlocked(true);
     setShowShadowSecModal(false);
-    setShadowSecPasswordInput('');
-    setShadowSecError('');
-    setShowPassword(false);
     navigate('/shadowsec');
   };
 
@@ -161,34 +138,9 @@ export default function App() {
             </div>
 
             <form onSubmit={handleShadowSecUnlock} className="space-y-4">
-              <label className="block text-[10px] font-black text-neutral-400 uppercase tracking-widest">
-                Senha
-              </label>
-              <div className="relative">
-                <input
-                  type={showPassword ? 'text' : 'password'}
-                  value={shadowSecPasswordInput}
-                  onChange={(event) => {
-                    setShadowSecPasswordInput(event.target.value);
-                    if (shadowSecError) setShadowSecError('');
-                  }}
-                  className="w-full bg-[#0A0A0A] border border-[#262626] rounded-2xl px-5 py-3 pr-12 focus:outline-none focus:border-emerald-500/50 text-white text-sm"
-                  placeholder="Digite a senha de seguranca"
-                  autoComplete="off"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword((prev) => !prev)}
-                  className="absolute inset-y-0 right-3 text-neutral-400 hover:text-white"
-                  aria-label={showPassword ? 'Ocultar senha' : 'Mostrar senha'}
-                >
-                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                </button>
-              </div>
-
-              {shadowSecError && (
-                <p className="text-xs text-red-400 font-medium">{shadowSecError}</p>
-              )}
+              <p className="text-sm text-neutral-300 leading-relaxed">
+                O acesso ao ShadowSec agora reutiliza a sua sessao autenticada do painel e nao depende mais de senha embutida no frontend.
+              </p>
 
               <div className="flex justify-end gap-2 pt-1">
                 <button
@@ -202,7 +154,7 @@ export default function App() {
                   type="submit"
                   className="px-4 py-2 rounded-xl bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/30 transition"
                 >
-                  Entrar
+                  Continuar
                 </button>
               </div>
             </form>

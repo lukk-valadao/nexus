@@ -4,16 +4,13 @@ services:
     restart: always
     ports:
       - "${HOST_PORT_DB:-5433}:5432"
-    env_file: .env
-    environment:
-      POSTGRES_USER: ${DB_USER:-whatabotz}
-      POSTGRES_PASSWORD: ${DB_PASSWORD}
-      POSTGRES_DB: ${DB_NAME:-whatabotz_data}
+    env_file:
+      - .env.db
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./infra/init.sql:/docker-entrypoint-initdb.d/init.sql
     healthcheck:
-      test: [ "CMD-SHELL", "pg_isready -U ${DB_USER} -d ${DB_NAME}" ]
+      test: [ "CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}" ]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -27,9 +24,11 @@ services:
     restart: always
     ports:
       - "${HOST_PORT_API:-8001}:3001"
-    env_file: .env
+    env_file:
+      - .env.api
     environment:
       - NODE_ENV=production
+      - PORT=3001
     depends_on:
       db:
         condition: service_healthy
@@ -58,7 +57,8 @@ services:
       - ./bot/license.jwt:/app/license.jwt
       - ./keygen:/app/keygen
       - ./packages:/packages:ro
-    env_file: .env
+    env_file:
+      - .env.bot
     depends_on:
       db:
         condition: service_healthy
@@ -70,8 +70,7 @@ services:
       context: ./frontend
       dockerfile: Dockerfile
       args:
-        - VITE_API_KEY=${VITE_API_KEY}
-        - VITE_SHADOWSEC_ACCESS_PASSWORD=${VITE_SHADOWSEC_ACCESS_PASSWORD}
+        - VITE_API_URL=${VITE_API_URL:-/api}
     restart: always
     ports:
       - "${HOST_PORT_FRONTEND:-8000}:80"

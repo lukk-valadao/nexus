@@ -55,12 +55,9 @@ const { createGetAppointmentReceiptHandler } = require('./controllers/appointmen
 const { createGetDailyReportHandler, createGetDailyReportPdfHandler, createSendDailyReportHandler } = require('./controllers/dailyReportController');
 const { createDailyReportAutomationScheduler } = require('./services/dailyReportAutomationService');
 
-const JWT_SECRET = process.env.JWT_SECRET || (process.env.NODE_ENV === 'production' ? null : 'dev-only-change-me-jwt-secret-32-chars');
+const JWT_SECRET = process.env.JWT_SECRET;
 if (!JWT_SECRET) {
-    throw new Error('JWT_SECRET is required in production');
-}
-if (!process.env.JWT_SECRET) {
-    console.warn('[SECURITY] JWT_SECRET ausente. Usando fallback apenas para desenvolvimento.');
+    throw new Error('Missing required environment variable: JWT_SECRET');
 }
 
 const app = express();
@@ -129,12 +126,16 @@ app.use(express.urlencoded({ limit: '50mb', extended: true }));
 // === SERVIR ARQUIVOS ESTÁTICOS (GALERIA E LOGO) ===
 app.use('/bot_assets', express.static('/app/bot_assets'));
 
+const dbPassword = process.env.DB_PASSWORD;
+if (!dbPassword) {
+    throw new Error('Missing required environment variable: DB_PASSWORD');
+}
 
 const pool = new Pool({
     user: process.env.DB_USER || 'whatabotz',
     host: process.env.DB_HOST || 'localhost',
     database: process.env.DB_NAME || 'whatabotz_data',
-    password: process.env.DB_PASSWORD || 'WBotz#Secure!2026',
+    password: dbPassword,
     port: process.env.DB_PORT || 5432,
 });
 app.locals.pool = pool;
@@ -821,9 +822,9 @@ function broadcastNewAppointmentEvent(appointment) {
 const authMiddleware = (req, res, next) => {
     if (req.path === '/health') return next();
 
-    // 1. Chave de API (Para o Bot, SSE e scripts internos)
-    const apiKey = req.headers['x-api-key'] || req.query.api_key || req.query.token;
-    const validApiKeys = [process.env.ADMIN_API_KEY, process.env.VITE_API_KEY].filter(Boolean);
+    // 1. Chave de API (Para integrações internas e scripts controlados)
+    const apiKey = req.headers['x-api-key'] || req.query.api_key;
+    const validApiKeys = [process.env.ADMIN_API_KEY].filter(Boolean);
 
     if (apiKey && validApiKeys.includes(apiKey)) {
         return next();
@@ -831,7 +832,8 @@ const authMiddleware = (req, res, next) => {
 
     // 2. Autenticação por Token JWT (Para Usuários do Dashboard)
     const authHeader = req.headers['authorization'];
-    const token = authHeader && authHeader.startsWith('Bearer ') ? authHeader.split(' ')[1] : null;
+    const bearerToken = authHeader && authHeader.startsWith('Bearer ') ? authHeader.split(' ')[1] : null;
+    const token = bearerToken || req.query.token || null;
 
     if (token) {
         try {
