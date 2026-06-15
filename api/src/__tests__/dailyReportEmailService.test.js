@@ -32,10 +32,40 @@ const smtpEnv = {
   DAILY_REPORT_EMAIL_TO: 'owner@example.com,manager@example.com',
 };
 
-test('resolveDailyReportRecipients prioritizes payload and falls back to env', () => {
-  assert.deepEqual(resolveDailyReportRecipients(['admin@example.com'], smtpEnv), ['admin@example.com']);
-  assert.deepEqual(resolveDailyReportRecipients(undefined, smtpEnv), ['owner@example.com', 'manager@example.com']);
-  assert.deepEqual(resolveDailyReportRecipients([], { DAILY_REPORT_EMAIL_TO: '' }), []);
+test('resolveDailyReportRecipients prioritizes payload and falls back to env', async () => {
+  assert.deepEqual(
+    await resolveDailyReportRecipients(['admin@example.com'], { env: smtpEnv }),
+    ['admin@example.com']
+  );
+  assert.deepEqual(
+    await resolveDailyReportRecipients(undefined, { env: smtpEnv }),
+    ['owner@example.com', 'manager@example.com']
+  );
+});
+
+test('resolveDailyReportRecipients falls back to company email from settings when env is empty', async () => {
+  const fakePool = { query() {} };
+
+  const recipients = await resolveDailyReportRecipients(undefined, {
+    env: { DAILY_REPORT_EMAIL_TO: '' },
+    pool: fakePool,
+    resolveBusiness: async (pool) => {
+      assert.equal(pool, fakePool);
+      return { email: 'lukk.valadao@gmail.com' };
+    },
+  });
+
+  assert.deepEqual(recipients, ['lukk.valadao@gmail.com']);
+});
+
+test('resolveDailyReportRecipients returns empty array when payload, env and settings are missing', async () => {
+  const recipients = await resolveDailyReportRecipients(undefined, {
+    env: { DAILY_REPORT_EMAIL_TO: '' },
+    pool: { query() {} },
+    resolveBusiness: async () => ({ email: '' }),
+  });
+
+  assert.deepEqual(recipients, []);
 });
 
 test('buildDailyReportEmailPayload builds subject, summary and PDF attachment', () => {
@@ -109,12 +139,38 @@ test('sendDailyReportEmail returns recipients from env when payload is omitted',
   assert.deepEqual(result.recipients, ['owner@example.com', 'manager@example.com']);
 });
 
+test('sendDailyReportEmail returns recipients from company settings when payload and env are omitted', async () => {
+  const pdfBuffer = Buffer.from('%PDF-1.7 mocked daily report');
+  let capturedMessage = null;
+
+  const result = await sendDailyReportEmail({
+    report: baseReport,
+    date: '2026-06-09',
+    pdfBuffer,
+    pool: { query() {} },
+    env: {
+      ...smtpEnv,
+      DAILY_REPORT_EMAIL_TO: '',
+    },
+    createTransport: () => ({
+      async sendMail(message) {
+        capturedMessage = message;
+      },
+    }),
+    resolveBusiness: async () => ({ email: 'lukk.valadao@gmail.com' }),
+  });
+
+  assert.equal(capturedMessage.to, 'lukk.valadao@gmail.com');
+  assert.deepEqual(result.recipients, ['lukk.valadao@gmail.com']);
+});
+
 test('sendDailyReportEmail throws controlled error when recipients are missing', async () => {
   await assert.rejects(
     () => sendDailyReportEmail({
       report: baseReport,
       date: '2026-06-09',
       pdfBuffer: Buffer.from('%PDF-1.7 mocked daily report'),
+      pool: { query() {} },
       env: {
         ...smtpEnv,
         DAILY_REPORT_EMAIL_TO: '',
@@ -122,6 +178,7 @@ test('sendDailyReportEmail throws controlled error when recipients are missing',
       createTransport: () => ({
         async sendMail() {},
       }),
+      resolveBusiness: async () => ({ email: '' }),
     }),
     (error) => error.code === 'DAILY_REPORT_RECIPIENTS_REQUIRED'
   );

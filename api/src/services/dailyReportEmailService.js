@@ -1,4 +1,5 @@
 const nodemailer = require('nodemailer');
+const { resolveBusinessInfo } = require('./appointmentReceiptService');
 
 const DEFAULT_FROM_FALLBACK = 'reports@localhost';
 
@@ -32,10 +33,24 @@ const normalizeRecipientList = (value) => {
   return [];
 };
 
-const resolveDailyReportRecipients = (payloadRecipients, env = process.env) => {
+const resolveDailyReportRecipients = async (payloadRecipients, {
+  env = process.env,
+  pool = null,
+  resolveBusiness = resolveBusinessInfo,
+} = {}) => {
   const recipients = normalizeRecipientList(payloadRecipients);
   if (recipients.length > 0) return recipients;
-  return normalizeRecipientList(env.DAILY_REPORT_EMAIL_TO);
+
+  const envRecipients = normalizeRecipientList(env.DAILY_REPORT_EMAIL_TO);
+  if (envRecipients.length > 0) return envRecipients;
+
+  if (pool && typeof pool.query === 'function' && typeof resolveBusiness === 'function') {
+    const business = await resolveBusiness(pool);
+    const businessRecipients = normalizeRecipientList(business?.email);
+    if (businessRecipients.length > 0) return businessRecipients;
+  }
+
+  return [];
 };
 
 const assertSmtpConfig = (env = process.env) => {
@@ -95,10 +110,16 @@ const sendDailyReportEmail = async ({
   date,
   to,
   pdfBuffer,
+  pool = null,
   env = process.env,
   createTransport = nodemailer.createTransport,
+  resolveBusiness = resolveBusinessInfo,
 }) => {
-  const recipients = resolveDailyReportRecipients(to, env);
+  const recipients = await resolveDailyReportRecipients(to, {
+    env,
+    pool,
+    resolveBusiness,
+  });
   if (recipients.length === 0) {
     const error = new Error('At least one daily report recipient is required');
     error.code = 'DAILY_REPORT_RECIPIENTS_REQUIRED';

@@ -110,6 +110,7 @@ const createSendDailyReportHandler = ({
         date,
         to,
         pdfBuffer,
+        pool: req.app.locals.pool,
       });
 
       return res.json({

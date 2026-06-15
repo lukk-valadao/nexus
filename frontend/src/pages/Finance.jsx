@@ -1,10 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   TrendingUp,
   DollarSign,
   Users,
   Calendar,
   Download,
+  Mail,
   PieChart as PieChartIcon,
   BarChart3,
   RefreshCw,
@@ -12,6 +13,10 @@ import {
   ShoppingBag,
   Scissors,
   Wallet,
+  ChevronDown,
+  X,
+  CheckCircle2,
+  AlertCircle,
 } from 'lucide-react';
 import { API_URL, fetchWithAuth } from '../api';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell, PieChart, Pie } from 'recharts';
@@ -23,9 +28,29 @@ const EMPTY_STATS = {
   commission_by_item_type: [],
 };
 
+const parseRecipientList = (value) => String(value || '')
+  .split(/[\n,;]+/)
+  .map((entry) => entry.trim())
+  .filter(Boolean);
+
+const readErrorMessage = async (response, fallback) => {
+  try {
+    const data = await response.json();
+    return data?.error || fallback;
+  } catch {
+    return fallback;
+  }
+};
+
 export default function Finance() {
   const [stats, setStats] = useState(EMPTY_STATS);
   const [loading, setLoading] = useState(true);
+  const [isExportMenuOpen, setIsExportMenuOpen] = useState(false);
+  const [isEmailModalOpen, setIsEmailModalOpen] = useState(false);
+  const [emailRecipientsInput, setEmailRecipientsInput] = useState('');
+  const [exportFeedback, setExportFeedback] = useState(null);
+  const [exportLoading, setExportLoading] = useState({ type: null, active: false });
+  const exportMenuRef = useRef(null);
   const [filterDates, setFilterDates] = useState(() => {
     const today = new Date();
     const tomorrow = new Date(today);
@@ -70,6 +95,19 @@ export default function Finance() {
     fetchStats();
   }, [filterDates.start, filterDates.end]);
 
+  useEffect(() => {
+    if (!isExportMenuOpen) return undefined;
+
+    const handleClickOutside = (event) => {
+      if (exportMenuRef.current && !exportMenuRef.current.contains(event.target)) {
+        setIsExportMenuOpen(false);
+      }
+    };
+
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, [isExportMenuOpen]);
+
   const currencyFormatter = new Intl.NumberFormat('pt-BR', {
     style: 'currency',
     currency: 'BRL',
@@ -85,6 +123,8 @@ export default function Finance() {
   const byProfessional = Array.isArray(stats.by_professional) ? stats.by_professional : [];
   const commissionByProfessional = Array.isArray(stats.commission_by_professional) ? stats.commission_by_professional : [];
   const commissionByItemType = Array.isArray(stats.commission_by_item_type) ? stats.commission_by_item_type : [];
+  const reportDate = useMemo(() => filterDates.end || filterDates.start || '', [filterDates.end, filterDates.start]);
+  const parsedRecipients = useMemo(() => parseRecipientList(emailRecipientsInput), [emailRecipientsInput]);
 
   const kpis = [
     {
@@ -131,6 +171,100 @@ export default function Finance() {
     },
   ];
 
+  const handleDownloadPdf = async () => {
+    if (!reportDate) {
+      setExportFeedback({
+        type: 'error',
+        message: 'Selecione uma data válida no filtro antes de exportar o relatório.',
+      });
+      setIsExportMenuOpen(false);
+      return;
+    }
+
+    setExportLoading({ type: 'pdf', active: true });
+    setExportFeedback(null);
+    setIsExportMenuOpen(false);
+
+    try {
+      const response = await fetchWithAuth(`${API_URL}/api/reports/daily/pdf?date=${encodeURIComponent(reportDate)}`);
+      if (!response.ok) {
+        const message = await readErrorMessage(response, 'Não foi possível baixar o PDF do relatório diário.');
+        throw new Error(message);
+      }
+
+      const blob = await response.blob();
+      const objectUrl = window.URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = objectUrl;
+      link.download = `daily-report-${reportDate}.pdf`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.URL.revokeObjectURL(objectUrl);
+
+      setExportFeedback({
+        type: 'success',
+        message: `PDF do relatório diário de ${reportDate} baixado com sucesso.`,
+      });
+    } catch (error) {
+      setExportFeedback({
+        type: 'error',
+        message: error.message || 'Não foi possível baixar o PDF do relatório diário.',
+      });
+    } finally {
+      setExportLoading({ type: null, active: false });
+    }
+  };
+
+  const handleSendEmail = async () => {
+    if (!reportDate) {
+      setExportFeedback({
+        type: 'error',
+        message: 'Selecione uma data válida no filtro antes de enviar o relatório.',
+      });
+      return;
+    }
+
+    setExportLoading({ type: 'email', active: true });
+    setExportFeedback(null);
+
+    try {
+      const payload = { date: reportDate };
+      if (parsedRecipients.length > 0) {
+        payload.to = parsedRecipients;
+      }
+
+      const response = await fetchWithAuth(`${API_URL}/api/reports/daily/send`, {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+
+      if (!response.ok) {
+        const message = await readErrorMessage(response, 'Não foi possível enviar o relatório diário por email.');
+        throw new Error(message);
+      }
+
+      const data = await response.json();
+      const recipientsLabel = Array.isArray(data?.recipients) && data.recipients.length > 0
+        ? ` para ${data.recipients.join(', ')}`
+        : '';
+
+      setExportFeedback({
+        type: 'success',
+        message: `Relatório diário de ${reportDate} enviado com sucesso${recipientsLabel}.`,
+      });
+      setIsEmailModalOpen(false);
+      setEmailRecipientsInput('');
+    } catch (error) {
+      setExportFeedback({
+        type: 'error',
+        message: error.message || 'Não foi possível enviar o relatório diário por email.',
+      });
+    } finally {
+      setExportLoading({ type: null, active: false });
+    }
+  };
+
   return (
     <div className="space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500">
       <header className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 border-b border-[#262626] pb-6">
@@ -145,11 +279,75 @@ export default function Finance() {
           >
             <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
           </button>
-          <button className="flex items-center gap-2 px-4 py-2.5 bg-emerald-500 text-white rounded-xl font-bold shadow-lg shadow-emerald-500/20 hover:scale-105 transition-all">
-            <Download className="w-4 h-4" /> Exportar
-          </button>
+          <div className="relative" ref={exportMenuRef}>
+            <button
+              onClick={() => setIsExportMenuOpen((prev) => !prev)}
+              className="flex items-center gap-2 px-4 py-2.5 bg-emerald-500 text-white rounded-xl font-bold shadow-lg shadow-emerald-500/20 hover:scale-105 transition-all"
+            >
+              <Download className="w-4 h-4" /> Exportar <ChevronDown className="w-4 h-4" />
+            </button>
+
+            {isExportMenuOpen && (
+              <div className="absolute right-0 top-full mt-3 w-64 rounded-2xl border border-white/10 bg-[#121212] shadow-2xl z-30 overflow-hidden">
+                <button
+                  onClick={handleDownloadPdf}
+                  disabled={exportLoading.active}
+                  className="w-full px-4 py-3 text-left text-sm text-white hover:bg-white/5 transition-all flex items-center justify-between disabled:opacity-50"
+                >
+                  <span className="flex items-center gap-3">
+                    <Download className="w-4 h-4 text-emerald-400" />
+                    Baixar PDF
+                  </span>
+                  {exportLoading.active && exportLoading.type === 'pdf' && <RefreshCw className="w-4 h-4 animate-spin text-emerald-400" />}
+                </button>
+                <button
+                  onClick={() => {
+                    setIsExportMenuOpen(false);
+                    setIsEmailModalOpen(true);
+                    setExportFeedback(null);
+                  }}
+                  disabled={exportLoading.active}
+                  className="w-full px-4 py-3 text-left text-sm text-white hover:bg-white/5 transition-all flex items-center gap-3 border-t border-white/5 disabled:opacity-50"
+                >
+                  <Mail className="w-4 h-4 text-emerald-400" />
+                  Enviar por email
+                </button>
+                <div className="px-4 py-2 border-t border-white/5 bg-white/[0.02]">
+                  <p className="text-[11px] text-neutral-400">
+                    Data usada no relatório: <span className="text-white font-mono">{reportDate || 'sem data'}</span>
+                  </p>
+                </div>
+              </div>
+            )}
+          </div>
         </div>
       </header>
+
+      {exportFeedback && (
+        <div
+          className={`rounded-2xl border px-4 py-3 flex items-start gap-3 ${
+            exportFeedback.type === 'success'
+              ? 'bg-emerald-500/10 border-emerald-500/20 text-emerald-300'
+              : 'bg-red-500/10 border-red-500/20 text-red-300'
+          }`}
+        >
+          {exportFeedback.type === 'success' ? (
+            <CheckCircle2 className="w-5 h-5 flex-shrink-0 mt-0.5" />
+          ) : (
+            <AlertCircle className="w-5 h-5 flex-shrink-0 mt-0.5" />
+          )}
+          <div className="flex-1">
+            <p className="text-sm font-medium">{exportFeedback.message}</p>
+          </div>
+          <button
+            onClick={() => setExportFeedback(null)}
+            className="text-current/70 hover:text-current transition-colors"
+            aria-label="Fechar feedback"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
 
       <div className="bg-[#0A0A0A] p-4 rounded-2xl border border-[#262626] flex flex-wrap items-center gap-4">
         <div className="flex items-center gap-2 bg-white/5 p-1 rounded-xl border border-white/10">
@@ -382,6 +580,85 @@ export default function Finance() {
           </table>
         </div>
       </div>
+
+      {isEmailModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-300">
+          <div className="w-full max-w-lg rounded-3xl border border-white/10 bg-[#0A0A0A] shadow-2xl space-y-6 p-8 animate-in zoom-in-95 duration-200">
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <p className="text-xs font-bold uppercase tracking-[0.24em] text-neutral-500">Exportar</p>
+                <h3 className="text-2xl font-bold text-white mt-2">Enviar relatório diário</h3>
+                <p className="text-sm text-neutral-400 mt-2">
+                  O relatório usará a data final atual do filtro: <span className="font-mono text-white">{reportDate || 'sem data'}</span>
+                </p>
+              </div>
+              <button
+                onClick={() => !exportLoading.active && setIsEmailModalOpen(false)}
+                className="p-2 rounded-full text-neutral-400 hover:bg-white/10 hover:text-white transition-all"
+                aria-label="Fechar modal"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              <label className="block text-xs font-bold uppercase tracking-[0.24em] text-neutral-500">
+                Destinatários opcionais
+              </label>
+              <textarea
+                rows={4}
+                value={emailRecipientsInput}
+                onChange={(e) => setEmailRecipientsInput(e.target.value)}
+                placeholder="email1@exemplo.com, email2@exemplo.com"
+                className="w-full rounded-2xl border border-white/10 bg-white/5 px-4 py-3 text-sm text-white placeholder:text-neutral-500 focus:outline-none focus:border-emerald-500/40 resize-none"
+              />
+              <p className="text-xs text-neutral-400">
+                Se você deixar em branco, o backend enviará para os destinatários padrão configurados.
+              </p>
+            </div>
+
+            {parsedRecipients.length > 0 && (
+              <div className="rounded-2xl border border-white/10 bg-white/5 p-4">
+                <p className="text-xs font-bold uppercase tracking-[0.24em] text-neutral-500 mb-3">Prévia dos destinatários</p>
+                <div className="flex flex-wrap gap-2">
+                  {parsedRecipients.map((recipient) => (
+                    <span key={recipient} className="px-3 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-emerald-300 text-xs font-medium">
+                      {recipient}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="flex flex-col-reverse sm:flex-row gap-3">
+              <button
+                onClick={() => setIsEmailModalOpen(false)}
+                disabled={exportLoading.active}
+                className="flex-1 px-5 py-3 rounded-2xl border border-white/10 bg-white/5 text-white font-semibold hover:bg-white/10 transition-all disabled:opacity-50"
+              >
+                Cancelar
+              </button>
+              <button
+                onClick={handleSendEmail}
+                disabled={exportLoading.active || !reportDate}
+                className="flex-1 px-5 py-3 rounded-2xl bg-emerald-500 text-white font-semibold shadow-lg shadow-emerald-500/20 hover:scale-[1.01] transition-all disabled:opacity-50 disabled:hover:scale-100 flex items-center justify-center gap-2"
+              >
+                {exportLoading.active && exportLoading.type === 'email' ? (
+                  <>
+                    <RefreshCw className="w-4 h-4 animate-spin" />
+                    Enviando...
+                  </>
+                ) : (
+                  <>
+                    <Mail className="w-4 h-4" />
+                    Enviar por email
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

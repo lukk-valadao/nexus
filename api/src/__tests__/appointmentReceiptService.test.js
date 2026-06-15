@@ -64,6 +64,7 @@ test('buildAppointmentReceipt uses appointment_financial_items when available', 
     name: 'Barbearia Estilo & Navalha',
     phone: '5511999998888',
     address: 'Av. Principal, 450 - Centro',
+    email: '',
     instagram: '@estiloenavalha',
   });
   assert.equal(result.professional.name, 'Luciano');
@@ -124,6 +125,7 @@ test('buildAppointmentReceipt falls back to appointment data when there are no f
     name: 'Barbearia',
     phone: '',
     address: '',
+    email: '',
     instagram: '',
   });
   assert.equal(result.professional.name, 'Davi');

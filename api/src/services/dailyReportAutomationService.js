@@ -138,7 +138,10 @@ const runAutomatedDailyReportOnce = async ({
   }
 
   const schedule = parseDailyReportScheduleTime(env.DAILY_REPORT_AUTO_SEND_TIME);
-  const recipients = resolveDailyReportRecipients(undefined, env);
+  const recipients = await resolveDailyReportRecipients(undefined, {
+    env,
+    pool,
+  });
 
   if (recipients.length === 0) {
     logger.warn('[DAILY_REPORT_AUTO] Skipping automatic send because DAILY_REPORT_EMAIL_TO is empty.');
@@ -184,6 +187,7 @@ const runAutomatedDailyReportOnce = async ({
       report,
       date: localNow.date,
       pdfBuffer,
+      pool,
       env,
     });
 

@@ -158,13 +158,15 @@ const resolveBusinessInfo = async (db) => {
     const name = pickFirstValue(value?.nome, value?.name, value?.razao_social);
     const phone = pickFirstValue(value?.telefone_atendimento, value?.phone, value?.telefone);
     const address = pickFirstValue(value?.endereco_completo, value?.address, value?.endereco);
+    const email = pickFirstValue(value?.email);
     const instagram = pickFirstValue(value?.instagram);
 
-    if (name || phone || address || instagram) {
+    if (name || phone || address || email || instagram) {
       return {
         name: name || 'Barbearia',
         phone,
         address,
+        email,
         instagram,
       };
     }
@@ -174,6 +176,7 @@ const resolveBusinessInfo = async (db) => {
     name: 'Barbearia',
     phone: '',
     address: '',
+    email: '',
     instagram: '',
   };
 };
