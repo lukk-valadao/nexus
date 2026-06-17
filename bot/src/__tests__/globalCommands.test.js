@@ -104,6 +104,36 @@ test('GlobalCommands - menu dentro de onboarding.coleta_nome é ignorado (proteg
   assert.equal(updated.fluxo_atual, Flows.ONBOARDING);
 });
 
+test('GlobalCommands - sair dentro de onboarding.coleta_nome encerra a conversa', async () => {
+  const dbMock = new MockDbService();
+  const sessionManager = new SessionManager(dbMock);
+  const stateMachine = new ConversationStateMachine();
+  const promptGuard = new PromptGuardWrapper();
+  const notificationBridge = new NotificationBridge();
+
+  const router = new MessageRouter(sessionManager, stateMachine, promptGuard, notificationBridge);
+
+  const session = {
+    nome: null,
+    etapa: Stages.COLETAR_NOME,
+    fluxo_atual: Flows.ONBOARDING,
+    ultima_interacao: Date.now(),
+    contexto: {}
+  };
+  await dbMock.saveSession('user_exit', session);
+
+  const result = await router.process({ from: 'user_exit', body: 'sair' }, {});
+
+  assert.equal(result.handled, true);
+  assert.equal(result.nextStage, Stages.MENU);
+  assert.equal(result.nextFlow, null);
+  assert.match(result.responseText, /Atendimento encerrado/i);
+
+  const updated = await dbMock.getSession('user_exit');
+  assert.equal(updated.etapa, Stages.MENU);
+  assert.equal(updated.fluxo_atual, null);
+});
+
 test('GlobalCommands - voltar funcionando com navigationStack', async () => {
   const dbMock = new MockDbService();
   const sessionManager = new SessionManager(dbMock);

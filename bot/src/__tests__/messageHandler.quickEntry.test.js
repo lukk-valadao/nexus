@@ -97,17 +97,17 @@ test('global menu command works during quick state', async () => {
   assert.equal(menuShown, true);
 });
 
-test('global cancelar command clears state during quick state', async () => {
+test('global sair command clears state during quick state', async () => {
   const handler = buildHandler();
   const estado = { nome: 'Oslo', etapa: 'quick_confirm_service', fluxo_atual: 'agendamento', contexto: {} };
   const sent = [];
   handler.carregarEstado = async () => estado;
   handler._send = async (_client, _to, text) => { sent.push(text); };
 
-  await handler._processInternal({ from: 'u1', body: 'cancelar' }, {});
+  await handler._processInternal({ from: 'u1', body: 'sair' }, {});
   assert.equal(estado.fluxo_atual, null);
   assert.equal(estado.etapa, 'menu');
-  assert.match(sent[0], /Cancelado/);
+  assert.match(sent[0], /Atendimento encerrado/i);
 });
 
 test('new customer remains in traditional flow (not quick entry)', async () => {
@@ -346,15 +346,15 @@ test('menu command works during quick_professional_preference', async () => {
   assert.equal(menuShown, true);
 });
 
-test('cancelar command works during quick_professional_preference', async () => {
+test('sair command works during quick_professional_preference', async () => {
   const handler = buildHandler();
   const estado = { nome: 'Oslo', etapa: 'quick_professional_preference', fluxo_atual: 'agendamento', contexto: {} };
   const sent = [];
   handler.carregarEstado = async () => estado;
   handler._send = async (_client, _to, text) => { sent.push(text); };
 
-  await handler._processInternal({ from: 'u1', body: 'cancelar' }, {});
+  await handler._processInternal({ from: 'u1', body: 'sair' }, {});
   assert.equal(estado.etapa, 'menu');
   assert.equal(estado.fluxo_atual, null);
-  assert.match(sent[0], /Cancelado/);
+  assert.match(sent[0], /Atendimento encerrado/i);
 });

@@ -75,3 +75,66 @@ test('finalizeBookingWithRegistration clears the PIN state after a technical fai
   assert.equal(estado.contexto.pending_booking_for, undefined);
   assert.equal(estado.contexto.registro_whatsapp, undefined);
 });
+
+test('sair during registration PIN flow clears booking context and does not reopen the old flow', async () => {
+  const handler = new MessageHandler(
+    { loadAll: async () => ({}) },
+    {
+      __tenant: { companyId: 'company-123' },
+      company: {},
+      services: {},
+      messages: {},
+      gallery: {},
+    }
+  );
+
+  handler._delay = async () => {};
+  handler._responderConversacional = () => null;
+  handler._tryAI = async () => null;
+  handler._notifyDashboard = async () => {};
+
+  const sentMessages = [];
+  handler._send = async (_client, _chatId, message) => {
+    sentMessages.push(message);
+    return message;
+  };
+
+  const estado = {
+    nome: 'Carlos',
+    passo_atual: 3,
+    fluxo_atual: 'registro_pos_agendamento',
+    etapa: 'COLETAR_PIN',
+    contexto: {
+      booking: {
+        serviceId: 'svc-1',
+        bookingFor: null,
+        slot: {
+          professionalName: 'Davi',
+          date: '2026-06-01',
+          start: '10:00',
+          end: '10:30',
+        },
+      },
+      registro_whatsapp: '11999990000',
+      pending_booking_for: { name: 'Carlos' },
+    },
+  };
+
+  handler.carregarEstado = async () => estado;
+
+  await handler._processInternal({ from: '5511999990000@c.us', body: 'sair' }, {});
+
+  assert.equal(estado.passo_atual, 0);
+  assert.equal(estado.fluxo_atual, null);
+  assert.equal(estado.etapa, 'menu');
+  assert.equal(estado.contexto.booking, undefined);
+  assert.equal(estado.contexto.pending_booking_for, undefined);
+  assert.equal(estado.contexto.registro_whatsapp, undefined);
+  assert.match(sentMessages[0], /Atendimento encerrado/i);
+
+  sentMessages.length = 0;
+  await handler._processInternal({ from: '5511999990000@c.us', body: 'ok' }, {});
+
+  assert.ok(sentMessages.length > 0);
+  assert.equal(sentMessages.some((message) => /PIN|senha|confirme/i.test(message)), false);
+});

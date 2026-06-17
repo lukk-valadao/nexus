@@ -75,7 +75,7 @@ const CommandRegistry = {
         handled: true,
         nextFlow: null,
         nextStage: Stages.MENU,
-        reply: 'Operação cancelada 👍\n\nDigite "menu" para ver as opções.',
+        reply: 'Atendimento encerrado. Quando quiser começar de novo, digite menu.',
         clearSession: true,
         events: ['COMMAND_CANCEL']
       };

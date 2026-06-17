@@ -395,6 +395,9 @@ class MessageHandler {
   _resetState(estado, novaEtapa = null, preservarContato = false) {
     estado.fluxo_atual = null; estado.passo_atual = 0; estado.aguardando_validacao = null;
     estado.servico_selecionado = null; estado.contador_fallback = 0;
+    estado.protocolo_atual = null;
+    estado.ultima_resposta = null;
+    estado.navigationStack = [];
 
     // 🔥 Preserva contato se solicitado (para Smart Pre-fill)
     if (!preservarContato) {
@@ -407,6 +410,24 @@ class MessageHandler {
     }
 
     if (novaEtapa) estado.etapa = novaEtapa;
+  }
+
+  _isExitCommand(texto) {
+    const normalized = this._normalizar(texto);
+    return ['sair', 'cancelar', 'parar', 'encerrar', 'fim', 'finalizar'].includes(normalized);
+  }
+
+  _handleConversationExit(estado) {
+    const nomeSalvo = estado.nome;
+    this._resetState(estado, 'menu', true);
+    estado.nome = nomeSalvo;
+
+    return {
+      responseText: 'Atendimento encerrado. Quando quiser começar de novo, digite menu.',
+      nextStage: 'menu',
+      nextFlow: null,
+      handled: true
+    };
   }
 
   async _enviarMenu(client, chatId, estado, prefixoCustomizado = null) {
@@ -1923,15 +1944,11 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
         return this._enviarMenu(client, msg.from, estado);
       }
     }
-    if (['cancelar', 'sair', 'parar', 'encerrar', 'fim', 'finalizar'].includes(textoLower)) {
-      if (emOnboarding || emColetaRecado) {
-        // Ignora: está coletando nome ou recado
-      } else {
-        this._resetState(estado, 'menu', true);
-        this.atualizarMetrica('comandos_globais');
-        this.atualizarMetrica('respostas_corretas');
-        return this._send(client, msg.from, `Cancelado 👍\n\nDigite "menu" para voltar às opções.`);
-      }
+    if (this._isExitCommand(texto)) {
+      this.atualizarMetrica('comandos_globais');
+      this.atualizarMetrica('respostas_corretas');
+      const exitResponse = this._handleConversationExit(estado);
+      return this._send(client, msg.from, exitResponse.responseText);
     }
 
     // 1.5 INTERCEPTAÇÃO DE PALAVRAS SENSÍVEIS (IA GUARD)

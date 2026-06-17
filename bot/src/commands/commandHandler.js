@@ -21,14 +21,15 @@ class CommandHandler {
   async handle(ctx, next) {
     const text = ctx.message.body;
     const session = ctx.session;
+    const cleanText = text.toLowerCase().trim();
+    const isExitCommand = ['cancelar', 'sair', 'parar', 'encerrar', 'fim', 'finalizar'].includes(cleanText);
 
     // Se a etapa da sessão for protegida, passa direto para o fluxo ativo
     const isProtected = ProtectedStages.has(session.etapa);
-    if (isProtected) {
+    if (isProtected && !isExitCommand) {
       return await next();
     }
 
-    const cleanText = text.toLowerCase().trim();
     if (cleanText === '/pro' || cleanText === 'pro') {
       const db = ctx.services?.db || ctx.sessionManager?.dbService || require('../services/DatabaseService');
       
