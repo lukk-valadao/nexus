@@ -13,6 +13,10 @@ class BookingService {
     return this.configs.company?.booking_rules || {};
   }
 
+  _resolveCompanyId() {
+    return this.configs.__tenant?.companyId || this.configs.company?.company_id || null;
+  }
+
   async canUserCreateBooking(phoneId) {
     const maxActiveBookings = this.getBookingRules().max_active_bookings_per_phone || 7;
     const activeBookings = await db.countActiveAppointmentsByPhone(phoneId);
@@ -27,6 +31,7 @@ class BookingService {
     const bookingForName = bookingFor?.name ? String(bookingFor.name).trim() : null;
     const baseCustomerName = estado.nome;
     const customerName = bookingForName || baseCustomerName;
+    const companyId = this._resolveCompanyId();
 
     const notes = {
       fluxo: 'agendamento',
@@ -59,7 +64,8 @@ class BookingService {
       price: service.price || service.valor || 0,
       total_price: service.price || service.valor || 0,
       source: 'whatsapp',
-      notes
+      notes,
+      company_id: companyId
     });
 
   }

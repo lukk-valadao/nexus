@@ -182,8 +182,7 @@ class MessageHandler {
 
   async _sendGallery(client, chatId, vars) {
     try {
-      const res = await db.pool.query("SELECT value FROM settings WHERE category = 'gallery' AND key = 'cortes'");
-      const cortes = res.rows[0]?.value || [];
+      const cortes = this.configs.gallery?.cortes || [];
       const ativos = cortes.filter(c => c.ativo).sort((a, b) => (a.ordem || 0) - (b.ordem || 0)).slice(0, 5);
 
 
@@ -1215,11 +1214,22 @@ class MessageHandler {
       return this._send(client, msg.from, confirmedMsg + '\n\nAgendamento confirmado! Quer marcar mais alguém?\n\n1 - Sim\n2 - Não');
 
     } catch (err) {
-      console.error('❌ Falha ao finalizar agendamento com registro:', err.message);
+      console.error('❌ Falha ao finalizar agendamento com registro:', {
+        message: err.message,
+        code: err.code || null,
+        response: err.response?.data || null,
+        stack: err.stack || null,
+      });
       if (err.code === 'PHONE_ALREADY_IN_USE') {
         estado.passo_atual = 2;
         return this._send(client, msg.from, 'Esse WhatsApp já está em uso por outro cadastro. Por segurança, me envie *outro número* com DDD para continuar:');
       }
+      this._clearBookingState(estado);
+      delete estado.contexto.pending_booking_for;
+      delete estado.contexto.registro_whatsapp;
+      estado.passo_atual = 0;
+      estado.fluxo_atual = null;
+      estado.etapa = 'menu';
       return this._send(client, msg.from, '⚠️ Tive um problema técnico ao finalizar seu cadastro e agendamento. Por favor, fale com um atendente.');
     }
   }
@@ -2393,6 +2403,7 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
           professional_name: authResult.professional_name,
           user_id: authResult.user_id,
           user_name: authResult.user_name,
+          company_id: authResult.company_id || null,
           authenticated_at: new Date().toISOString(),
         };
         delete estado.contexto.professional_candidate;
@@ -2406,6 +2417,7 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
 
     if (estado.etapa === 'aguardando_area_profissional_submenu') {
       const professionalId = estado.contexto?.professional_session?.professional_id;
+      const professionalCompanyId = estado.contexto?.professional_session?.company_id || null;
       if (!professionalId) {
         estado.etapa = 'menu';
         return this._enviarMenu(client, msg.from, estado);
@@ -2444,7 +2456,7 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
       if (num === '4') {
         const today = this._getSaoPauloToday();
         try {
-          const finance = await db.getProfessionalFinanceSummary(professionalId, today, today);
+          const finance = await db.getProfessionalFinanceSummary(professionalId, today, today, professionalCompanyId);
           estado.etapa = 'aguardando_area_profissional_retorno';
           return this._send(
             client,
@@ -2463,7 +2475,7 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
         const startDate = this._getSaoPauloToday();
         const endDate = this._addDays(startDate, 6);
         try {
-          const finance = await db.getProfessionalFinanceSummary(professionalId, startDate, endDate);
+          const finance = await db.getProfessionalFinanceSummary(professionalId, startDate, endDate, professionalCompanyId);
           estado.etapa = 'aguardando_area_profissional_retorno';
           return this._send(
             client,

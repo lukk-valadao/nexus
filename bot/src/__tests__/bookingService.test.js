@@ -59,3 +59,30 @@ test('createBooking supports third-party/dependent booking metadata', async () =
   assert.equal(captured[0].notes.booked_by_name, 'Oslo');
   assert.equal(captured[0].notes.relation_hint, 'filho');
 });
+
+test('createBooking forwards tenant company_id to appointment creation', async () => {
+  const service = new BookingService({
+    __tenant: { companyId: 'company-123' }
+  });
+  const originalCreateAppointment = db.createAppointment;
+  const captured = [];
+
+  db.createAppointment = async (payload) => {
+    captured.push(payload);
+    return { id: 'appt-tenant-1' };
+  };
+
+  try {
+    await service.createBooking({
+      userId: '5511999990000@c.us',
+      estado: { nome: 'Oslo', contexto: { telefone: '11999990000' } },
+      service: { id: 'svc-1', name: 'Corte', duration_min: 30, price: 60 },
+      slot: { professionalId: 'davi', professionalName: 'Davi', date: '2026-06-01', start: '10:00', end: '10:30' }
+    });
+  } finally {
+    db.createAppointment = originalCreateAppointment;
+  }
+
+  assert.equal(captured.length, 1);
+  assert.equal(captured[0].company_id, 'company-123');
+});
