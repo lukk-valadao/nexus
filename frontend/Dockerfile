@@ -23,6 +23,7 @@ COPY --from=build /app/dist /usr/share/nginx/html
 RUN echo 'server { \
     listen 80; \
     client_max_body_size 50M; \
+    resolver 127.0.0.11 ipv6=off valid=10s; \
     \
     # Security Headers \
     add_header X-Frame-Options "SAMEORIGIN" always; \
@@ -33,7 +34,8 @@ RUN echo 'server { \
     \
     # Proxy para API \
     location /api { \
-        proxy_pass http://api:3001; \
+        set $api_upstream api:3001; \
+        proxy_pass http://$api_upstream; \
         proxy_set_header Host $host; \
         proxy_set_header X-Real-IP $remote_addr; \
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for; \
@@ -50,7 +52,8 @@ RUN echo 'server { \
     \
     # Proxy para Assets (Imagens do Bot) \
     location /bot_assets { \
-        proxy_pass http://api:3001; \
+        set $api_upstream api:3001; \
+        proxy_pass http://$api_upstream; \
         proxy_set_header Host $host; \
         proxy_cache_bypass $http_upgrade; \
     } \
