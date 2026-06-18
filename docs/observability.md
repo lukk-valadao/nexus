@@ -181,6 +181,29 @@ Como esta fase nao introduz um endpoint HTTP novo para o worker, a validacao pra
 
 A primeira fila operacional e `reports.daily`, com o job `daily_report_email`.
 
+### Fila de notificacoes
+
+A fila `notifications.dispatch` registra o ciclo de notificacoes de agendamento.
+
+Campos observados:
+
+* `company_id`
+* `queue_name`
+* `job_name`
+* `job_id`
+* `status`
+* `request_id`
+* `error_message`
+
+A deduplicacao do job usa um `jobId` deterministico baseado em:
+
+* `companyId`
+* `notificationType`
+* `appointmentId`
+* `professionalId`
+
+Isso evita fila duplicada para o mesmo evento e reduz ruido operacional.
+
 ## Nao objetivos desta fase
 
 * implantar stack completa Prometheus/Grafana

@@ -31,6 +31,17 @@ function createFakePool({ appointments = [], professionals = [] } = {}) {
         return { rowCount: professional ? 1 : 0, rows: professional ? [professional] : [] };
       }
 
+      if (sql.includes('select id') && sql.includes('from appointment_notifications')) {
+        const [appointmentId, companyId, professionalId, type] = params;
+        const existing = notificationLogs.find((item) =>
+          item.appointment_id === appointmentId &&
+          item.company_id === companyId &&
+          item.professional_id === professionalId &&
+          item.type === type
+        );
+        return existing ? { rowCount: 1, rows: [existing] } : { rowCount: 0, rows: [] };
+      }
+
       if (sql.includes('insert into appointment_notifications') && sql.includes("'pending'")) {
         const [appointmentId, professionalId, companyId, type, recipient, payload] = params;
         const isNewAppointment = type === 'new_appointment';
@@ -362,6 +373,36 @@ test('does not send duplicate notifications for the same appointment and profess
   assert.equal(pool.notificationLogs.length, 1);
 });
 
+test('enqueue notification rejects invalid companyId before creating a job', async () => {
+  const appointment = {
+    id: 'appt-invalid-company',
+    professional_id: 'prof-invalid-company',
+    company_id: 'company-a',
+    status: 'scheduled',
+  };
+  const professional = {
+    id: 'prof-invalid-company',
+    name: 'Invalid Company',
+    phone: '5541999999999',
+    whatsapp_number: null,
+    notify_new_appointments: true,
+  };
+
+  const { service } = createService({ appointments: [appointment], professionals: [professional] });
+
+  await assert.rejects(
+    () => service.enqueueNewAppointmentNotification(appointment, {
+      queue: {
+        async add() {
+          throw new Error('should not be called');
+        },
+      },
+      requestedBy: 'api',
+    }),
+    /valid UUID/
+  );
+});
+
 test('fails gracefully when bot rejects the professional number as invalid', async () => {
   const appointment = {
     id: 'appt-invalid-number',
@@ -481,7 +522,7 @@ test('does not notify cancelled appointments', async () => {
   assert.equal(result.reason, 'cancelled_appointment');
 });
 
-test('allows more than one rescheduled notification for the same appointment', async () => {
+test('deduplicates rescheduled notifications for the same appointment', async () => {
   const appointment = {
     id: 'appt-8',
     professional_id: 'prof-8',
@@ -508,8 +549,8 @@ test('allows more than one rescheduled notification for the same appointment', a
   });
 
   assert.equal(first.status, 'sent');
-  assert.equal(second.status, 'sent');
-  assert.equal(pool.notificationLogs.length, 2);
+  assert.equal(second.status, 'skipped');
+  assert.equal(second.reason, 'duplicate_notification');
+  assert.equal(pool.notificationLogs.length, 1);
   assert.equal(pool.notificationLogs[0].type, 'rescheduled_appointment');
-  assert.equal(pool.notificationLogs[1].type, 'rescheduled_appointment');
 });

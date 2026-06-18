@@ -12,6 +12,7 @@ Implementacao inicial em producao local:
 * BullMQ na API e no worker dedicado
 * fila inicial `reports.daily`
 * primeiro job real `daily_report_email`
+* fila `notifications.dispatch` para notificacoes de agendamento
 * tabela `job_logs`
 * retries com backoff exponencial
 * status final `dead_letter` como estrategia simples de descarte
@@ -40,10 +41,15 @@ Uso:
 
 ### `notifications.dispatch`
 
-Uso futuro:
+Uso:
 
 * notificacoes de agendamento
-* notificacoes internas com retry controlado
+
+Padrao de deduplicacao:
+
+* `notification:<type>:<companyId>:<appointmentId>:<professionalId>`
+
+Esse `jobId` deterministico evita enfileirar a mesma notificacao mais de uma vez para o mesmo evento.
 
 ### `exports.documents`
 
@@ -134,7 +140,6 @@ Validacoes basicas:
 
 Ainda nao foram migrados:
 
-* todos os fluxos de notificacao
 * PDFs de outros dominios
 * agregacoes de metricas
 * automacoes legadas do scheduler

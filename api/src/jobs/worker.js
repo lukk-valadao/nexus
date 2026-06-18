@@ -6,7 +6,12 @@ const {
   DAILY_REPORT_QUEUE_NAME,
   processDailyReportEmailJob,
 } = require('./dailyReportJobs');
+const {
+  NOTIFICATION_DISPATCH_QUEUE_NAME,
+  processNotificationDispatchJob,
+} = require('./notificationJobs');
 const { createRedisClient } = require('./redisConnection');
+const { ProfessionalAppointmentNotificationService } = require('../services/ProfessionalAppointmentNotificationService');
 
 const port = process.env.PORT || 3001;
 
@@ -28,9 +33,14 @@ function createPool(env = process.env) {
 async function main() {
   const pool = createPool(process.env);
   const connection = createRedisClient(process.env);
+  const notificationService = new ProfessionalAppointmentNotificationService({
+    pool,
+    env: process.env,
+    logger: console,
+  });
 
   console.log('[WORKER] Starting Nexus worker', {
-    queue: DAILY_REPORT_QUEUE_NAME,
+    queues: [DAILY_REPORT_QUEUE_NAME, NOTIFICATION_DISPATCH_QUEUE_NAME],
     redis: process.env.REDIS_URL || `${process.env.REDIS_HOST || 'redis'}:${process.env.REDIS_PORT || 6379}`,
     apiPort: port,
   });
@@ -58,38 +68,79 @@ async function main() {
     }
   );
 
-  worker.on('ready', () => {
-    console.log('[WORKER] Worker ready');
-  });
+  const notificationWorker = new Worker(
+    NOTIFICATION_DISPATCH_QUEUE_NAME,
+    async (job) => processNotificationDispatchJob({
+      job,
+      pool,
+      logger: console,
+      processNotification: async ({
+        companyId,
+        notificationType,
+        appointmentId,
+      }) => {
+        const appointment = await notificationService.loadAppointment({
+          id: appointmentId,
+          company_id: companyId,
+        });
 
-  worker.on('error', (error) => {
-    console.error('[WORKER] Worker error', error.message);
-  });
+        if (!appointment) {
+          throw new Error('notification_appointment_not_found');
+        }
 
-  worker.on('completed', (job) => {
-    console.log('[WORKER] Job completed', {
-      company_id: job.data?.companyId || null,
-      queue_name: job.queueName,
-      job_name: job.name,
-      job_id: job.id,
-      request_id: job.data?.requestId || null,
+        if (notificationType === 'rescheduled_appointment') {
+          return notificationService.notifyRescheduledAppointment(appointment);
+        }
+
+        return notificationService.notifyNewAppointment(appointment);
+      },
+    }),
+    {
+      connection,
+      prefix: process.env.BULLMQ_PREFIX || 'nexus',
+      concurrency: Number(process.env.JOBS_CONCURRENCY || 1),
+    }
+  );
+
+  const workers = [
+    { instance: worker, queueName: DAILY_REPORT_QUEUE_NAME },
+    { instance: notificationWorker, queueName: NOTIFICATION_DISPATCH_QUEUE_NAME },
+  ];
+
+  for (const { instance: currentWorker, queueName } of workers) {
+    currentWorker.on('ready', () => {
+      console.log('[WORKER] Worker ready', { queue: queueName });
     });
-  });
 
-  worker.on('failed', (job, error) => {
-    console.error('[WORKER] Job failed', {
-      company_id: job?.data?.companyId || null,
-      queue_name: job?.queueName || null,
-      job_name: job?.name || null,
-      job_id: job?.id || null,
-      request_id: job?.data?.requestId || null,
-      error: error.message,
+    currentWorker.on('error', (error) => {
+      console.error('[WORKER] Worker error', error.message);
     });
-  });
+
+    currentWorker.on('completed', (job) => {
+      console.log('[WORKER] Job completed', {
+        company_id: job.data?.companyId || null,
+        queue_name: job.queueName,
+        job_name: job.name,
+        job_id: job.id,
+        request_id: job.data?.requestId || null,
+      });
+    });
+
+    currentWorker.on('failed', (job, error) => {
+      console.error('[WORKER] Job failed', {
+        company_id: job?.data?.companyId || null,
+        queue_name: job?.queueName || null,
+        job_name: job?.name || null,
+        job_id: job?.id || null,
+        request_id: job?.data?.requestId || null,
+        error: error.message,
+      });
+    });
+  }
 
   const shutdown = async () => {
     console.log('[WORKER] Shutting down');
-    await worker.close();
+    await Promise.all(workers.map(({ instance }) => instance.close()));
     await connection.quit();
     await pool.end();
   };

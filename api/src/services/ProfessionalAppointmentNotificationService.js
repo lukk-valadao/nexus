@@ -2,6 +2,8 @@ function normalizePhoneDigits(value) {
   return String(value || '').replace(/\D/g, '');
 }
 
+const UUID_V4_LIKE_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
 function normalizeWhatsAppDigits(value) {
   const digits = normalizePhoneDigits(value);
   if (!digits) return '';
@@ -112,6 +114,104 @@ class ProfessionalAppointmentNotificationService {
     this.fetchImpl = fetchImpl;
     this.env = env;
     this.logger = logger;
+  }
+
+  isValidCompanyId(companyId) {
+    return typeof companyId === 'string' && UUID_V4_LIKE_REGEX.test(companyId.trim());
+  }
+
+  requireCompanyId(companyId) {
+    const normalized = String(companyId || '').trim();
+    if (!normalized) {
+      const error = new Error('companyId is required for professional notifications');
+      error.code = 'NOTIFICATION_COMPANY_ID_REQUIRED';
+      throw error;
+    }
+
+    if (!this.isValidCompanyId(normalized)) {
+      const error = new Error('companyId must be a valid UUID for professional notifications');
+      error.code = 'NOTIFICATION_COMPANY_ID_INVALID_UUID';
+      throw error;
+    }
+
+    return normalized;
+  }
+
+  buildNotificationJobId(companyId, notificationType, appointmentId, professionalId) {
+    return `notification:${notificationType}:${companyId}:${appointmentId}:${professionalId}`;
+  }
+
+  async enqueueAppointmentNotification(appointmentInput, type = 'new_appointment', options = {}) {
+    const appointment = await this.loadAppointment(appointmentInput);
+    if (!appointment?.id || !appointment.professional_id) {
+      this.logger.info?.('[NOTIFY] Skipping notification queueing: missing appointment or professional', {
+        appointmentId: appointmentInput?.id || null,
+        type,
+      });
+      return { status: 'skipped', reason: 'missing_professional_or_appointment' };
+    }
+
+    const companyId = this.requireCompanyId(appointment.company_id || appointmentInput?.company_id || appointmentInput?.companyId);
+    const requestId = options.requestId || appointmentInput?.requestId || null;
+    const requestedBy = options.requestedBy || appointmentInput?.requestedBy || null;
+
+    try {
+      const { enqueueNotificationDispatchJob } = require('../jobs/notificationJobs');
+      const { getNotificationDispatchQueue } = require('../jobs/queueRegistry');
+      const queue = options.queue || getNotificationDispatchQueue(this.env);
+
+      return await enqueueNotificationDispatchJob({
+        queue,
+        pool: this.pool,
+        companyId,
+        notificationType: type,
+        appointmentId: appointment.id,
+        professionalId: appointment.professional_id,
+        requestedBy,
+        requestId,
+        logger: this.logger,
+        env: this.env,
+      });
+    } catch (error) {
+      if (error.code === 'NOTIFICATION_COMPANY_ID_REQUIRED' || error.code === 'NOTIFICATION_COMPANY_ID_INVALID_UUID') {
+        throw error;
+      }
+
+      const errorText = String(error.message || '').toLowerCase();
+      if (errorText.includes('already waiting') || errorText.includes('already exists') || errorText.includes('duplicate')) {
+        this.logger.info?.('[NOTIFY] Duplicate notification job skipped', {
+          appointmentId: appointment.id,
+          professionalId: appointment.professional_id,
+          type,
+          companyId,
+          requestId,
+        });
+        return { status: 'skipped', reason: 'duplicate_notification' };
+      }
+
+      this.logger.warn?.('[NOTIFY] Queue unavailable, falling back to sync delivery', {
+        appointmentId: appointment.id,
+        professionalId: appointment.professional_id,
+        type,
+        companyId,
+        requestId,
+        error: error.message,
+      });
+
+      return this.notifyAppointmentEvent(appointment, type);
+    }
+  }
+
+  async enqueueNewAppointmentNotification(appointmentInput, options = {}) {
+    return this.enqueueAppointmentNotification(appointmentInput, 'new_appointment', options);
+  }
+
+  async enqueueRescheduledAppointmentNotification(appointmentInput, options = {}) {
+    return this.enqueueAppointmentNotification(appointmentInput, 'rescheduled_appointment', options);
+  }
+
+  async processNotificationDispatch(appointmentInput, type = 'new_appointment') {
+    return this.notifyAppointmentEvent(appointmentInput, type);
   }
 
   async notifyNewAppointment(appointmentInput) {
@@ -262,6 +362,26 @@ class ProfessionalAppointmentNotificationService {
   }
 
   async createPendingLog(appointment, professional, recipientDigits, type) {
+    const existing = await this.pool.query(
+      `SELECT id
+         FROM appointment_notifications
+        WHERE appointment_id = $1
+          AND company_id = $2
+          AND professional_id IS NOT DISTINCT FROM $3
+          AND type = $4
+        LIMIT 1`,
+      [
+        appointment.id,
+        appointment.company_id || null,
+        professional?.id || appointment.professional_id || null,
+        type,
+      ]
+    );
+
+    if (existing.rowCount > 0) {
+      return null;
+    }
+
     const payload = JSON.stringify({
       customer_name: appointment.customer_name || null,
       service_name: appointment.service_name || null,

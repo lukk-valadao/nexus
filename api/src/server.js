@@ -1652,7 +1652,10 @@ app.patch('/api/appointments/:id', validateBody(appointmentRescheduleSchema), as
             String(existing.professional_id || '') !== String(updatedAppointment.professional_id || '');
 
         if (changedSchedule) {
-            professionalAppointmentNotificationService.notifyRescheduledAppointment(updatedAppointment).catch((notifyErr) => {
+            professionalAppointmentNotificationService.enqueueRescheduledAppointmentNotification(updatedAppointment, {
+                requestId: req.requestId || req.headers?.['x-request-id'] || null,
+                requestedBy: 'api',
+            }).catch((notifyErr) => {
                 console.error('[NOTIFY] Failed after appointment reschedule:', notifyErr.message);
             });
         }
@@ -1852,7 +1855,10 @@ app.post('/api/appointments', async (req, res) => {
 
         await client.query('COMMIT');
         broadcastNewAppointmentEvent(insertRes.rows[0]);
-        professionalAppointmentNotificationService.notifyNewAppointment(insertRes.rows[0]).catch((notifyErr) => {
+        professionalAppointmentNotificationService.enqueueNewAppointmentNotification(insertRes.rows[0], {
+            requestId: req.requestId || req.headers?.['x-request-id'] || null,
+            requestedBy: 'api',
+        }).catch((notifyErr) => {
             console.error('[NOTIFY] Failed after appointment creation:', notifyErr.message);
         });
         return res.status(201).json(insertRes.rows[0]);
@@ -2005,7 +2011,10 @@ app.post('/api/attendance-queue/walk-in', async (req, res) => {
 
         await client.query('COMMIT');
         broadcastNewAppointmentEvent(insertRes.rows[0]);
-        professionalAppointmentNotificationService.notifyNewAppointment(insertRes.rows[0]).catch((notifyErr) => {
+        professionalAppointmentNotificationService.enqueueNewAppointmentNotification(insertRes.rows[0], {
+            requestId: req.requestId || req.headers?.['x-request-id'] || null,
+            requestedBy: 'api',
+        }).catch((notifyErr) => {
             console.error('[NOTIFY] Failed after walk-in creation:', notifyErr.message);
         });
         return res.status(201).json(insertRes.rows[0]);
