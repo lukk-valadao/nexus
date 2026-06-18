@@ -53,6 +53,7 @@ test('daily report endpoint returns report for explicit date', async () => {
       assert.deepEqual(options, {
         date: '2026-06-09',
         timezone: DEFAULT_TIMEZONE,
+        companyId: 'company-a',
       });
       return expected;
     },
@@ -60,6 +61,7 @@ test('daily report endpoint returns report for explicit date', async () => {
 
   const req = {
     query: { date: '2026-06-09' },
+    tenant: { companyId: 'company-a' },
     app: { locals: { pool: { name: 'fake-pool' } } },
   };
   const res = createMockRes();
@@ -77,6 +79,7 @@ test('daily report endpoint uses Sao Paulo current date when query param is omit
       assert.deepEqual(options, {
         date: '2026-06-10',
         timezone: DEFAULT_TIMEZONE,
+        companyId: 'company-a',
       });
       return { date: options.date, timezone: options.timezone };
     },
@@ -84,6 +87,7 @@ test('daily report endpoint uses Sao Paulo current date when query param is omit
 
   const req = {
     query: {},
+    tenant: { companyId: 'company-a' },
     app: { locals: { pool: {} } },
   };
   const res = createMockRes();
@@ -106,6 +110,7 @@ test('daily report endpoint rejects invalid date format', async () => {
 
   const req = {
     query: { date: '10-06-2026' },
+    tenant: { companyId: 'company-a' },
     app: { locals: { pool: {} } },
   };
   const res = createMockRes();
@@ -127,6 +132,7 @@ test('daily report endpoint returns 500 when service fails', async () => {
 
   const req = {
     query: { date: '2026-06-09' },
+    tenant: { companyId: 'company-a' },
     app: { locals: { pool: {} } },
   };
   const res = createMockRes();
@@ -147,6 +153,7 @@ test('daily report pdf endpoint returns application/pdf buffer with attachment h
       assert.deepEqual(options, {
         date: '2026-06-09',
         timezone: DEFAULT_TIMEZONE,
+        companyId: 'company-a',
       });
       return report;
     },
@@ -158,6 +165,7 @@ test('daily report pdf endpoint returns application/pdf buffer with attachment h
 
   const req = {
     query: { date: '2026-06-09' },
+    tenant: { companyId: 'company-a' },
     app: { locals: { pool: {} } },
   };
   const res = createMockRes();
@@ -179,6 +187,7 @@ test('daily report pdf endpoint rejects invalid date format', async () => {
 
   const req = {
     query: { date: '2026/06/09' },
+    tenant: { companyId: 'company-a' },
     app: { locals: { pool: {} } },
   };
   const res = createMockRes();
@@ -201,6 +210,7 @@ test('daily report pdf endpoint returns 500 when pdf generation fails', async ()
 
   const req = {
     query: { date: '2026-06-09' },
+    tenant: { companyId: 'company-a' },
     app: { locals: { pool: {} } },
   };
   const res = createMockRes();
@@ -226,6 +236,7 @@ test('daily report send endpoint sends email using report and generated pdf', as
       assert.deepEqual(options, {
         date: '2026-06-09',
         timezone: DEFAULT_TIMEZONE,
+        companyId: 'company-a',
       });
       return report;
     },
@@ -250,6 +261,7 @@ test('daily report send endpoint sends email using report and generated pdf', as
       date: '2026-06-09',
       to: ['admin@exemplo.com'],
     },
+    tenant: { companyId: 'company-a' },
     app: { locals: { pool: {} } },
   };
   const res = createMockRes();
@@ -273,6 +285,7 @@ test('daily report send endpoint uses Sao Paulo current date when payload date i
       assert.deepEqual(options, {
         date: '2026-06-10',
         timezone: DEFAULT_TIMEZONE,
+        companyId: 'company-a',
       });
       return { date: options.date, timezone: options.timezone };
     },
@@ -289,6 +302,7 @@ test('daily report send endpoint uses Sao Paulo current date when payload date i
 
   const req = {
     body: {},
+    tenant: { companyId: 'company-a' },
     app: { locals: { pool: {} } },
   };
   const res = createMockRes();
@@ -314,6 +328,7 @@ test('daily report send endpoint returns 400 for invalid date', async () => {
 
   const req = {
     body: { date: '09-06-2026', to: ['admin@exemplo.com'] },
+    tenant: { companyId: 'company-a' },
     app: { locals: { pool: {} } },
   };
   const res = createMockRes();
@@ -339,6 +354,7 @@ test('daily report send endpoint returns 400 when no recipients are available', 
 
   const req = {
     body: { date: '2026-06-09' },
+    tenant: { companyId: 'company-a' },
     app: { locals: { pool: {} } },
   };
   const res = createMockRes();
@@ -362,6 +378,7 @@ test('daily report send endpoint returns 500 when send fails', async () => {
 
   const req = {
     body: { date: '2026-06-09', to: ['admin@exemplo.com'] },
+    tenant: { companyId: 'company-a' },
     app: { locals: { pool: {} } },
   };
   const res = createMockRes();
@@ -387,6 +404,7 @@ test('daily report send endpoint returns 500 when SMTP config is missing', async
 
   const req = {
     body: { date: '2026-06-09', to: ['admin@exemplo.com'] },
+    tenant: { companyId: 'company-a' },
     app: { locals: { pool: {} } },
   };
   const res = createMockRes();

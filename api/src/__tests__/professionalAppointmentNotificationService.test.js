@@ -32,13 +32,14 @@ function createFakePool({ appointments = [], professionals = [] } = {}) {
       }
 
       if (sql.includes('insert into appointment_notifications') && sql.includes("'pending'")) {
-        const [appointmentId, professionalId, type, recipient, payload] = params;
+        const [appointmentId, professionalId, companyId, type, recipient, payload] = params;
         const isNewAppointment = type === 'new_appointment';
         const duplicate = isNewAppointment
           ? notificationLogs.find((item) =>
               item.appointment_id === appointmentId &&
               item.professional_id === professionalId &&
-              item.type === type
+              item.type === type &&
+              item.company_id === companyId
             )
           : null;
 
@@ -48,6 +49,7 @@ function createFakePool({ appointments = [], professionals = [] } = {}) {
           id: logId++,
           appointment_id: appointmentId,
           professional_id: professionalId,
+          company_id: companyId,
           recipient,
           type,
           status: 'pending',
@@ -60,11 +62,12 @@ function createFakePool({ appointments = [], professionals = [] } = {}) {
       }
 
       if (sql.includes('insert into appointment_notifications') && sql.includes("'skipped'")) {
-        const [appointmentId, professionalId, type, recipient, payload, errorMessage] = params;
+        const [appointmentId, professionalId, companyId, type, recipient, payload, errorMessage] = params;
         const existing = notificationLogs.find((item) =>
           item.appointment_id === appointmentId &&
           item.professional_id === professionalId &&
-          item.type === type
+          item.type === type &&
+          item.company_id === companyId
         );
 
         if (existing) {
@@ -78,6 +81,7 @@ function createFakePool({ appointments = [], professionals = [] } = {}) {
           id: logId++,
           appointment_id: appointmentId,
           professional_id: professionalId,
+          company_id: companyId,
           recipient,
           type,
           status: 'skipped',

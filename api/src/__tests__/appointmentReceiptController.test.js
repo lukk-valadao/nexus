@@ -33,7 +33,7 @@ test('appointment receipt endpoint returns success payload for completed appoint
     },
   });
 
-  const req = { params: { id: 'appt-1' }, app: { locals: { pool: { name: 'fake-pool' } } } };
+  const req = { params: { id: 'appt-1' }, tenant: { companyId: 'company-a' }, app: { locals: { pool: { name: 'fake-pool' } } } };
   const res = createMockRes();
 
   await handler(req, res);
@@ -56,7 +56,7 @@ test('appointment receipt endpoint returns success payload for completed appoint
     buildReceipt: async () => expected,
   });
 
-  const req = { params: { id: 'appt-2' }, app: { locals: { pool: {} } } };
+  const req = { params: { id: 'appt-2' }, tenant: { companyId: 'company-a' }, app: { locals: { pool: {} } } };
   const res = createMockRes();
 
   await handler(req, res);
@@ -74,7 +74,7 @@ test('appointment receipt endpoint returns appointment_not_found for missing app
     },
   });
 
-  const req = { params: { id: 'missing' }, app: { locals: { pool: {} } } };
+  const req = { params: { id: 'missing' }, tenant: { companyId: 'company-a' }, app: { locals: { pool: {} } } };
   const res = createMockRes();
 
   await handler(req, res);
@@ -92,7 +92,7 @@ test('appointment receipt endpoint returns appointment_not_completed for non-com
     },
   });
 
-  const req = { params: { id: 'draft' }, app: { locals: { pool: {} } } };
+  const req = { params: { id: 'draft' }, tenant: { companyId: 'company-a' }, app: { locals: { pool: {} } } };
   const res = createMockRes();
 
   await handler(req, res);

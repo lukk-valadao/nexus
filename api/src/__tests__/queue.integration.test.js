@@ -217,8 +217,8 @@ test('6) Selecting when no active professionals returns null (controlled)', asyn
 test('7) Round-robin stays theoretical while recommendation prefers lower operational load', async () => {
   await resetQueueState();
   await pool.query(
-    'UPDATE professionals SET active = false WHERE id = ANY($1) AND company_id = $2',
-    [TEST_PROFS.map((professional) => professional.id), TEST_COMPANY_ID]
+    'UPDATE professionals SET active = false WHERE id IN ($1, $2, $3) AND company_id = $4',
+    [...TEST_PROFS.map((professional) => professional.id), TEST_COMPANY_ID]
   );
 
   const customProfs = [
@@ -270,8 +270,8 @@ test('7) Round-robin stays theoretical while recommendation prefers lower operat
   await pool.query("DELETE FROM tanto_faz_assignments WHERE professional_id IN ('tf_davi', 'tf_luciano') AND company_id = $1", [TEST_COMPANY_ID]);
   await pool.query("DELETE FROM professionals WHERE id IN ('tf_davi', 'tf_luciano') AND company_id = $1", [TEST_COMPANY_ID]);
   await pool.query(
-    'UPDATE professionals SET active = true WHERE id = ANY($1) AND company_id = $2',
-    [TEST_PROFS.map((professional) => professional.id), TEST_COMPANY_ID]
+    'UPDATE professionals SET active = true WHERE id IN ($1, $2, $3) AND company_id = $4',
+    [...TEST_PROFS.map((professional) => professional.id), TEST_COMPANY_ID]
   );
 });
 
