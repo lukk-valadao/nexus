@@ -245,13 +245,16 @@ export default function Finance() {
       }
 
       const data = await response.json();
-      const recipientsLabel = Array.isArray(data?.recipients) && data.recipients.length > 0
+      const isQueued = data?.status === 'queued' || response.status === 202;
+      const recipientsLabel = !isQueued && Array.isArray(data?.recipients) && data.recipients.length > 0
         ? ` para ${data.recipients.join(', ')}`
         : '';
 
       setExportFeedback({
         type: 'success',
-        message: `Relatório diário de ${reportDate} enviado com sucesso${recipientsLabel}.`,
+        message: isQueued
+          ? `Relatório diário de ${reportDate} enfileirado com sucesso.`
+          : `Relatório diário de ${reportDate} enviado com sucesso${recipientsLabel}.`,
       });
       setIsEmailModalOpen(false);
       setEmailRecipientsInput('');

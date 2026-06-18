@@ -6,15 +6,18 @@
   "scripts": {
     "start": "node src/server.js",
     "dev": "node src/server.js",
+    "worker": "node src/jobs/worker.js",
     "test": "node --test src/__tests__/*.test.js",
     "migrate:create": "node scripts/run-migrations.js create",
     "migrate:up": "node scripts/run-migrations.js up",
     "migrate:down": "node scripts/run-migrations.js down",
     "migrate:status": "node scripts/migration-status.js",
-    "migrate:baseline:mark": "node scripts/mark-baseline-applied.js"
+    "migrate:baseline:mark": "node scripts/mark-baseline-applied.js",
+    "worker:healthcheck": "node scripts/worker-healthcheck.js"
   },
   "dependencies": {
     "bcryptjs": "^3.0.3",
+    "bullmq": "^5.43.1",
     "cors": "^2.8.5",
     "dockerode": "^4.0.2",
     "express": "^4.21.0",

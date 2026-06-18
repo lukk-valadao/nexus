@@ -417,6 +417,47 @@ test('daily report send endpoint returns 500 when SMTP config is missing', async
   });
 });
 
+test('daily report send endpoint enqueues a job when async mode is enabled', async () => {
+  const handler = createSendDailyReportHandler({
+    enqueueJob: async ({ companyId, date, to, requestedBy, requestId }) => {
+      assert.equal(companyId, 'company-a');
+      assert.equal(date, '2026-06-09');
+      assert.deepEqual(to, ['admin@exemplo.com']);
+      assert.equal(requestedBy, 'user-1');
+      assert.equal(requestId, 'req-123');
+      return {
+        jobId: 'job-123',
+        queueName: 'reports.daily',
+      };
+    },
+    shouldEnqueue: () => true,
+    buildReport: async () => {
+      throw new Error('should not be called');
+    },
+  });
+
+  const req = {
+    body: { date: '2026-06-09', to: ['admin@exemplo.com'] },
+    tenant: { companyId: 'company-a' },
+    requestId: 'req-123',
+    user: { id: 'user-1' },
+    app: { locals: { pool: {} } },
+  };
+  const res = createMockRes();
+
+  await handler(req, res);
+
+  assert.equal(res.statusCode, 202);
+  assert.deepEqual(res.body, {
+    success: true,
+    status: 'queued',
+    message: 'Daily report queued successfully.',
+    date: '2026-06-09',
+    jobId: 'job-123',
+    queueName: 'reports.daily',
+  });
+});
+
 test('isValidDateParam validates YYYY-MM-DD dates strictly', () => {
   assert.equal(isValidDateParam('2026-06-09'), true);
   assert.equal(isValidDateParam('2026-02-30'), false);

@@ -62,6 +62,8 @@ const { createGetAppointmentReceiptHandler } = require('./controllers/appointmen
 const { createGetDailyReportHandler, createGetDailyReportPdfHandler, createSendDailyReportHandler } = require('./controllers/dailyReportController');
 const { createDailyReportAutomationScheduler } = require('./services/dailyReportAutomationService');
 const { buildSettingsService, logSettingsFallback } = require('./services/settingsService');
+const { enqueueDailyReportEmailJob } = require('./jobs/dailyReportJobs');
+const { getDailyReportEmailQueue } = require('./jobs/queueRegistry');
 
 const JWT_SECRET = process.env.JWT_SECRET;
 if (!JWT_SECRET) {
@@ -228,6 +230,30 @@ async function ensureLegacyTables() {
         CREATE INDEX IF NOT EXISTS idx_daily_report_dispatches_status
             ON daily_report_dispatches(status, report_date DESC);
     `);
+
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS job_logs (
+            id SERIAL PRIMARY KEY,
+            company_id VARCHAR(50),
+            queue_name VARCHAR(80) NOT NULL,
+            job_name VARCHAR(120) NOT NULL,
+            job_id VARCHAR(120) NOT NULL,
+            status VARCHAR(20) NOT NULL DEFAULT 'queued',
+            attempts INT NOT NULL DEFAULT 0,
+            payload_summary TEXT NOT NULL DEFAULT '{}',
+            error_message TEXT,
+            request_id VARCHAR(120),
+            created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            started_at TIMESTAMP,
+            finished_at TIMESTAMP,
+            CONSTRAINT job_logs_status_check CHECK (status IN ('queued', 'active', 'completed', 'failed', 'dead_letter'))
+        );
+    `);
+
+    await pool.query(`CREATE INDEX IF NOT EXISTS idx_job_logs_company_id ON job_logs(company_id);`);
+    await pool.query(`CREATE INDEX IF NOT EXISTS idx_job_logs_queue_name ON job_logs(queue_name);`);
+    await pool.query(`CREATE INDEX IF NOT EXISTS idx_job_logs_status ON job_logs(status);`);
+    await pool.query(`CREATE INDEX IF NOT EXISTS idx_job_logs_created_at ON job_logs(created_at DESC);`);
 
     await pool.query(`
         CREATE TABLE IF NOT EXISTS security_events (
@@ -1438,7 +1464,15 @@ app.get('/api/appointments/:id', async (req, res) => {
 app.get('/api/appointments/:id/receipt', createGetAppointmentReceiptHandler());
 app.get('/api/reports/daily/pdf', createGetDailyReportPdfHandler());
 app.get('/api/reports/daily', createGetDailyReportHandler());
-app.post('/api/reports/daily/send', createSendDailyReportHandler());
+app.post('/api/reports/daily/send', createSendDailyReportHandler({
+    enqueueJob: (args) => enqueueDailyReportEmailJob({
+        ...args,
+        queue: getDailyReportEmailQueue(process.env),
+        env: process.env,
+        logger: console,
+    }),
+    shouldEnqueue: () => String(process.env.ASYNC_DAILY_REPORT_EMAIL_ENABLED || 'true').toLowerCase() !== 'false',
+}));
 
 app.patch('/api/appointments/:id/status', validateBody(appointmentStatusSchema), async (req, res) => {
     const { id } = req.params;

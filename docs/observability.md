@@ -80,6 +80,16 @@ Obrigatorios:
 * alteracoes administrativas
 * eventos de seguranca
 
+Para jobs e workers, registrar sempre:
+
+* `company_id`
+* `queue_name`
+* `job_name`
+* `job_id`
+* `status`
+* `request_id`
+* `error_message` quando houver falha controlada
+
 ### Metricas
 
 Obrigatorias:
@@ -134,6 +144,42 @@ Obrigatorios:
 - correlacao distribuida entre API, bot e workers
 - padronizacao completa de logs estruturados fora do fluxo de seguranca
 - healthchecks por componente com tenant awareness
+
+## Fase 5 - jobs e workers
+
+### Persistencia de jobs
+
+A tabela `job_logs` registra o ciclo de vida do job:
+
+* `queued`
+* `active`
+* `completed`
+* `failed`
+* `dead_letter`
+
+Campos principais:
+
+* `company_id`
+* `queue_name`
+* `job_name`
+* `job_id`
+* `attempts`
+* `payload_summary`
+* `request_id`
+* `started_at`
+* `finished_at`
+
+### Worker
+
+O worker dedicado publica logs de inicializacao e conexao com Redis.
+Como esta fase nao introduz um endpoint HTTP novo para o worker, a validacao pratica e feita por:
+
+* `docker compose logs worker`
+* `node api/scripts/worker-healthcheck.js`
+
+### Fila inicial
+
+A primeira fila operacional e `reports.daily`, com o job `daily_report_email`.
 
 ## Nao objetivos desta fase
 

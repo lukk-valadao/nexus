@@ -1,100 +1,145 @@
-# Estrategia de Jobs Assincronos
+# Async Jobs
 
 ## Objetivo
 
-Definir como o Nexus deve evoluir de processamento sincrono para jobs controlados, sem iniciar implementacao nesta fase.
+Mover tarefas pesadas, demoradas ou sensiveis a retry para uma camada assincrona simples, observavel e tenant-aware.
 
-## Achados da auditoria
+## Estado da Fase 5
 
-Existem fluxos candidatos claros a async job:
+Implementacao inicial em producao local:
 
-* envio de relatorio diario por e-mail
-* geracao de PDF
-* notificacoes de agendamento
-* agregacoes de metricas
-* rotinas de seguranca e LGPD
+* Redis local no `docker-compose.yml`
+* BullMQ na API e no worker dedicado
+* fila inicial `reports.daily`
+* primeiro job real `daily_report_email`
+* tabela `job_logs`
+* retries com backoff exponencial
+* status final `dead_letter` como estrategia simples de descarte
 
-Tambem ja existe controle de disparo em:
+## Arquitetura inicial
 
-* `daily_report_dispatches`
+Fluxo principal:
 
-## Problema atual
+1. a API valida `companyId`
+2. o endpoint monta um envelope de job padrao
+3. a API insere um registro em `job_logs` com status `queued`
+4. o job entra na fila `reports.daily`
+5. o worker processa o job com contexto tenant-aware
+6. o worker atualiza `job_logs` durante o ciclo de vida
+7. erros transientes usam retry do BullMQ
+8. o ultimo erro vira `dead_letter`
 
-Parte do trabalho pesado ainda nasce no mesmo processo da API e divide recursos com:
-
-* requests HTTP
-* acesso ao banco
-* automacao do bot
-
-Isso aumenta risco de:
-
-* timeout
-* latencia
-* dificuldade de retry
-* falhas sem rastreio consistente
-
-## Decisao aprovada
-
-Alvo arquitetural:
-
-* Redis como broker inicial
-* BullMQ como orquestrador de fila
-* worker separado da API
-
-## Filas candidatas
+## Filas planejadas
 
 ### `reports.daily`
 
 Uso:
 
-* consolidacao e envio de relatorio diario
+* envio de relatorio diario
+* consolidacao futura de agendamentos operacionais
 
-### `notifications.appointments`
+### `notifications.dispatch`
 
-Uso:
+Uso futuro:
 
-* notificacao de novo agendamento
-* reenvio com retry controlado
+* notificacoes de agendamento
+* notificacoes internas com retry controlado
 
 ### `exports.documents`
 
-Uso:
+Uso futuro:
 
-* PDF
-* exportacoes futuras
+* geracao de PDFs
+* exportacoes pesadas
 
-### `privacy.operations`
+### `metrics.aggregate`
 
-Uso:
+Uso futuro:
 
-* retencao
-* anonimização
-* exportacao de dados do titular
+* consolidacao de indicadores
+* agregacoes periodicas por tenant
 
-## Contrato minimo de job
+## Job padrao
 
-Todo job futuro deve ter:
+Todo job tenant-aware carrega explicitamente:
 
-* `job_type`
+```json
+{
+  "jobId": "uuid",
+  "companyId": "uuid",
+  "type": "daily_report_email",
+  "payload": {},
+  "requestedBy": "user-or-service",
+  "requestId": "request-trace-id"
+}
+```
+
+Regras:
+
+* `companyId` e obrigatorio
+* `jobId` deve ser unico
+* `requestId` e recomendado para correlacao
+* `requestedBy` deve registrar a origem humana ou automatizada
+
+## Retries e backoff
+
+Configuracao inicial do job real:
+
+* `attempts: 3`
+* `backoff: exponential`
+* atraso base de 2 segundos
+
+O worker registra:
+
+* `queued`
+* `active`
+* `completed`
+* `failed`
+* `dead_letter`
+
+## Dead-letter simples
+
+Nao foi criada uma segunda infraestrutura de DLQ.
+Quando o ultimo retry falha, o worker:
+
+* persiste `dead_letter` em `job_logs`
+* registra o erro final
+* deixa o BullMQ marcar o job como falhado
+
+Isso mantem o desenho simples nesta fase.
+
+## Logs
+
+Campos obrigatorios nos logs operacionais:
+
 * `company_id`
-* `trace_id`
-* `payload`
-* `attempt`
-* `scheduled_at`
-* `started_at`
-* `finished_at`
+* `queue_name`
+* `job_name`
+* `job_id`
 * `status`
-* `error_message`
+* `request_id`
+* `error_message` quando houver falha controlada
 
-## Regras aprovadas
+## Observabilidade
 
-* toda tarefa com retry deve sair do request sincrono
-* toda tarefa com latencia alta deve sair do request sincrono
-* toda tarefa multi-tenant deve carregar `company_id`
-* worker nao deve depender de estado em memoria da API
+Validacoes basicas:
 
-## Nao objetivos desta fase
+* `docker compose ps`
+* `docker compose logs api`
+* `docker compose logs worker`
+* `docker compose logs redis`
+* `node api/scripts/worker-healthcheck.js`
 
-* instalar Redis
-* criar workers
-* migrar os fluxos atuais
+## Limites da fase
+
+Ainda nao foram migrados:
+
+* todos os fluxos de notificacao
+* PDFs de outros dominios
+* agregacoes de metricas
+* automacoes legadas do scheduler
+
+## Fallback
+
+O envio de relatorio diario continua com fallback sincronico se a fila nao estiver disponivel.
+Isso evita perda de funcionalidade enquanto a Fase 5 amadurece.

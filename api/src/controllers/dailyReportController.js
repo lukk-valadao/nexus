@@ -95,6 +95,8 @@ const createSendDailyReportHandler = ({
   buildReport = buildDailyReport,
   buildPdf = buildDailyReportPdf,
   sendEmail = sendDailyReportEmail,
+  enqueueJob = null,
+  shouldEnqueue = () => false,
   getCurrentDate = getSaoPauloCurrentDate,
 } = {}) => {
   return async function sendDailyReportHandler(req, res) {
@@ -109,6 +111,38 @@ const createSendDailyReportHandler = ({
       return res.status(400).json({
         error: 'Invalid date format. Use YYYY-MM-DD.',
       });
+    }
+
+    const requestId = req.requestId || req.headers?.['x-request-id'] || null;
+    const requestedBy = req.user?.id || req.user?.username || req.auth?.source || null;
+
+    if (shouldEnqueue({ req, companyId, date }) && typeof enqueueJob === 'function') {
+      try {
+        const result = await enqueueJob({
+          pool: req.app.locals.pool,
+          companyId,
+          date,
+          to,
+          requestedBy,
+          requestId,
+        });
+
+        return res.status(202).json({
+          success: true,
+          status: 'queued',
+          message: 'Daily report queued successfully.',
+          date,
+          jobId: result.jobId,
+          queueName: result.queueName,
+        });
+      } catch (queueError) {
+        console.warn('[JOB] Failed to enqueue daily report, falling back to sync path', {
+          companyId,
+          date,
+          requestId,
+          error: queueError.message,
+        });
+      }
     }
 
     try {
