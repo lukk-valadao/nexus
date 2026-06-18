@@ -4,6 +4,7 @@ const { sendDailyReportEmail } = require('../services/dailyReportEmailService');
 const { requireTenantContext } = require('../middleware/tenantContext');
 
 const DEFAULT_TIMEZONE = 'America/Sao_Paulo';
+const UUID_V4_LIKE_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 const getSaoPauloCurrentDate = () => {
   return new Intl.DateTimeFormat('en-CA', {
@@ -18,6 +19,10 @@ const isValidDateParam = (value) => {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(String(value || ''))) return false;
   const parsed = new Date(`${value}T00:00:00Z`);
   return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+};
+
+const isValidUuid = (value) => {
+  return typeof value === 'string' && UUID_V4_LIKE_REGEX.test(value.trim());
 };
 
 const createGetDailyReportHandler = ({
@@ -113,6 +118,12 @@ const createSendDailyReportHandler = ({
       });
     }
 
+    if (shouldEnqueue({ req, companyId, date }) && !isValidUuid(companyId)) {
+      return res.status(400).json({
+        error: 'companyId must be a valid UUID for async jobs.',
+      });
+    }
+
     const requestId = req.requestId || req.headers?.['x-request-id'] || null;
     const requestedBy = req.user?.id || req.user?.username || req.auth?.source || null;
 
@@ -196,4 +207,5 @@ module.exports = {
   createSendDailyReportHandler,
   getSaoPauloCurrentDate,
   isValidDateParam,
+  isValidUuid,
 };

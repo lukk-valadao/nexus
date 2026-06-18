@@ -18,6 +18,7 @@ const DEFAULT_BACKOFF = {
   type: 'exponential',
   delay: 2000,
 };
+const UUID_V4_LIKE_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 const DEFAULT_JOB_OPTIONS = {
   attempts: DEFAULT_JOB_ATTEMPTS,
@@ -40,6 +41,16 @@ function requireCompanyId(companyId) {
   return normalized;
 }
 
+function requireUuidCompanyId(companyId) {
+  const normalized = requireCompanyId(companyId);
+  if (!UUID_V4_LIKE_REGEX.test(normalized)) {
+    const error = new Error('companyId must be a valid UUID for async jobs');
+    error.code = 'JOB_COMPANY_ID_INVALID_UUID';
+    throw error;
+  }
+  return normalized;
+}
+
 function buildDailyReportEmailJobEnvelope({
   companyId,
   date,
@@ -49,7 +60,7 @@ function buildDailyReportEmailJobEnvelope({
   jobId = crypto.randomUUID(),
   timezone = 'America/Sao_Paulo',
 }) {
-  const normalizedCompanyId = requireCompanyId(companyId);
+  const normalizedCompanyId = requireUuidCompanyId(companyId);
 
   return {
     jobId,
@@ -181,7 +192,7 @@ async function processDailyReportEmailJob({
   sendEmail = sendDailyReportEmail,
 }) {
   const envelope = job?.data || {};
-  const companyId = requireCompanyId(envelope.companyId);
+  const companyId = requireUuidCompanyId(envelope.companyId);
   const payload = envelope.payload || {};
   const requestId = cleanText(envelope.requestId) || null;
   const attempts = Number(job?.attemptsMade || 0) + 1;
@@ -286,4 +297,5 @@ module.exports = {
   enqueueDailyReportEmailJob,
   processDailyReportEmailJob,
   requireCompanyId,
+  requireUuidCompanyId,
 };

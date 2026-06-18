@@ -86,6 +86,7 @@ test('enqueueDailyReportEmailJob records a queued log and preserves retry config
   let capturedName = null;
   let capturedData = null;
   let capturedOptions = null;
+  const companyId = '11111111-1111-4111-8111-111111111111';
 
   const result = await enqueueDailyReportEmailJob({
     queue: {
@@ -97,7 +98,7 @@ test('enqueueDailyReportEmailJob records a queued log and preserves retry config
       },
     },
     pool,
-    companyId: 'company-a',
+    companyId,
     date: '2026-06-09',
     to: ['admin@example.com'],
     requestedBy: 'user-1',
@@ -109,16 +110,17 @@ test('enqueueDailyReportEmailJob records a queued log and preserves retry config
   });
 
   assert.equal(capturedName, 'daily_report_email');
-  assert.equal(capturedData.companyId, 'company-a');
+  assert.equal(capturedData.companyId, companyId);
   assert.equal(capturedOptions.attempts, DEFAULT_JOB_ATTEMPTS);
   assert.deepEqual(capturedOptions.backoff, DEFAULT_BACKOFF);
   assert.equal(result.queued, true);
   assert.equal(pool.rows[0].status, 'queued');
-  assert.match(pool.rows[0].payload_summary, /company-a/);
+  assert.match(pool.rows[0].payload_summary, /11111111-1111-4111-8111-111111111111/);
 });
 
 test('processDailyReportEmailJob completes the job and closes the log cycle', async () => {
   const pool = createJobLogPool();
+  const companyId = '11111111-1111-4111-8111-111111111111';
   const job = {
     id: 'job-1',
     name: 'daily_report_email',
@@ -127,7 +129,7 @@ test('processDailyReportEmailJob completes the job and closes the log cycle', as
     opts: { attempts: 3 },
     data: {
       jobId: 'job-1',
-      companyId: 'company-a',
+      companyId,
       payload: { date: '2026-06-09', timezone: 'America/Sao_Paulo', to: ['admin@example.com'] },
       requestId: 'req-1',
     },
@@ -137,7 +139,7 @@ test('processDailyReportEmailJob completes the job and closes the log cycle', as
     `INSERT INTO job_logs (
       company_id, queue_name, job_name, job_id, status, attempts, payload_summary, error_message, request_id, created_at, started_at, finished_at
     ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,CURRENT_TIMESTAMP,$10,$11)`,
-    ['company-a', 'reports.daily', 'daily_report_email', 'job-1', 'queued', 0, '{}', null, 'req-1', null, null]
+    [companyId, 'reports.daily', 'daily_report_email', 'job-1', 'queued', 0, '{}', null, 'req-1', null, null]
   );
 
   const result = await processDailyReportEmailJob({
@@ -151,13 +153,13 @@ test('processDailyReportEmailJob completes the job and closes the log cycle', as
       assert.deepEqual(options, {
         date: '2026-06-09',
         timezone: 'America/Sao_Paulo',
-        companyId: 'company-a',
+        companyId,
       });
       return { date: '2026-06-09', company: { name: 'Barbearia' }, summary: {}, finance: {} };
     },
     buildPdf: async () => Buffer.from('%PDF'),
-    sendEmail: async ({ companyId, date }) => {
-      assert.equal(companyId, 'company-a');
+    sendEmail: async ({ companyId: sentCompanyId, date }) => {
+      assert.equal(sentCompanyId, companyId);
       assert.equal(date, '2026-06-09');
       return {
         recipients: ['admin@example.com'],
@@ -173,6 +175,7 @@ test('processDailyReportEmailJob completes the job and closes the log cycle', as
 
 test('processDailyReportEmailJob marks failures and dead-letter on the final attempt', async () => {
   const pool = createJobLogPool();
+  const companyId = '11111111-1111-4111-8111-111111111111';
   const job = {
     id: 'job-2',
     name: 'daily_report_email',
@@ -181,7 +184,7 @@ test('processDailyReportEmailJob marks failures and dead-letter on the final att
     opts: { attempts: 3 },
     data: {
       jobId: 'job-2',
-      companyId: 'company-a',
+      companyId,
       payload: { date: '2026-06-09', timezone: 'America/Sao_Paulo' },
       requestId: 'req-2',
     },
@@ -191,7 +194,7 @@ test('processDailyReportEmailJob marks failures and dead-letter on the final att
     `INSERT INTO job_logs (
       company_id, queue_name, job_name, job_id, status, attempts, payload_summary, error_message, request_id, created_at, started_at, finished_at
     ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,CURRENT_TIMESTAMP,$10,$11)`,
-    ['company-a', 'reports.daily', 'daily_report_email', 'job-2', 'queued', 0, '{}', null, 'req-2', null, null]
+    [companyId, 'reports.daily', 'daily_report_email', 'job-2', 'queued', 0, '{}', null, 'req-2', null, null]
   );
 
   await assert.rejects(
@@ -239,5 +242,15 @@ test('processDailyReportEmailJob rejects when companyId is missing', async () =>
       },
     }),
     /companyId is required/
+  );
+});
+
+test('buildDailyReportEmailJobEnvelope rejects non-uuid companyId for async jobs', () => {
+  assert.throws(
+    () => buildDailyReportEmailJobEnvelope({
+      companyId: 'company-a',
+      date: '2026-06-09',
+    }),
+    /valid UUID/
   );
 });

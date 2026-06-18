@@ -71,11 +71,19 @@ frontend
 api
 bot
 db
+redis
 Subida:
 docker compose up -d
 
 Logs:
 docker compose logs -f
+
+Testes em Docker
+Como a imagem de runtime da API e enxuta e nao inclui `devDependencies`, a suite deve ser executada pela compose de testes:
+
+docker compose -f docker-compose.yml -f docker-compose.test.yml run --rm api-test
+
+Essa variante usa `api/Dockerfile.test`, que instala dependencias de desenvolvimento antes de rodar `npm test`.
 
 
 Produção
@@ -86,6 +94,7 @@ frontend
 api
 bot
 db
+redis
 Gerenciamento:
 docker compose
 

@@ -420,7 +420,7 @@ test('daily report send endpoint returns 500 when SMTP config is missing', async
 test('daily report send endpoint enqueues a job when async mode is enabled', async () => {
   const handler = createSendDailyReportHandler({
     enqueueJob: async ({ companyId, date, to, requestedBy, requestId }) => {
-      assert.equal(companyId, 'company-a');
+      assert.equal(companyId, '11111111-1111-4111-8111-111111111111');
       assert.equal(date, '2026-06-09');
       assert.deepEqual(to, ['admin@exemplo.com']);
       assert.equal(requestedBy, 'user-1');
@@ -438,7 +438,7 @@ test('daily report send endpoint enqueues a job when async mode is enabled', asy
 
   const req = {
     body: { date: '2026-06-09', to: ['admin@exemplo.com'] },
-    tenant: { companyId: 'company-a' },
+    tenant: { companyId: '11111111-1111-4111-8111-111111111111' },
     requestId: 'req-123',
     user: { id: 'user-1' },
     app: { locals: { pool: {} } },
@@ -455,6 +455,35 @@ test('daily report send endpoint enqueues a job when async mode is enabled', asy
     date: '2026-06-09',
     jobId: 'job-123',
     queueName: 'reports.daily',
+  });
+});
+
+test('daily report send endpoint rejects async jobs when companyId is not a UUID', async () => {
+  const enqueueJob = async () => {
+    throw new Error('should not be called');
+  };
+  const handler = createSendDailyReportHandler({
+    enqueueJob,
+    shouldEnqueue: () => true,
+    buildReport: async () => {
+      throw new Error('should not be called');
+    },
+  });
+
+  const req = {
+    body: { date: '2026-06-09', to: ['admin@exemplo.com'] },
+    tenant: { companyId: 'company-a' },
+    requestId: 'req-123',
+    user: { id: 'user-1' },
+    app: { locals: { pool: {} } },
+  };
+  const res = createMockRes();
+
+  await handler(req, res);
+
+  assert.equal(res.statusCode, 400);
+  assert.deepEqual(res.body, {
+    error: 'companyId must be a valid UUID for async jobs.',
   });
 });
 
