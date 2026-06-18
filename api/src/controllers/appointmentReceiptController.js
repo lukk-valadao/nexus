@@ -1,9 +1,13 @@
 const { buildAppointmentReceipt } = require('../services/appointmentReceiptService');
+const { requireTenantContext } = require('../middleware/tenantContext');
 
 const createGetAppointmentReceiptHandler = ({ buildReceipt = buildAppointmentReceipt } = {}) => {
   return async function getAppointmentReceiptHandler(req, res) {
+    const companyId = requireTenantContext(req, res);
+    if (!companyId) return undefined;
+
     try {
-      const receipt = await buildReceipt(req.app.locals.pool, req.params.id);
+      const receipt = await buildReceipt(req.app.locals.pool, req.params.id, { companyId });
       return res.json({
         success: true,
         receipt,

@@ -74,6 +74,18 @@ const TOMORROW_SCHEDULE_QUERY = `
     ORDER BY a.appointment_time ASC, a.id ASC
 `;
 
+const COMPLETED_APPOINTMENTS_QUERY_BY_TENANT = `
+${COMPLETED_APPOINTMENTS_QUERY.trim().replace('ORDER BY a.appointment_time ASC, a.id ASC', '  AND a.company_id = $2\n    ORDER BY a.appointment_time ASC, a.id ASC')}
+`;
+
+const STATUS_COUNTS_QUERY_BY_TENANT = `
+${STATUS_COUNTS_QUERY.trim().replace('GROUP BY status', '  AND company_id = $2\n    GROUP BY status')}
+`;
+
+const TOMORROW_SCHEDULE_QUERY_BY_TENANT = `
+${TOMORROW_SCHEDULE_QUERY.trim().replace('ORDER BY a.appointment_time ASC, a.id ASC', '  AND a.company_id = $3\n    ORDER BY a.appointment_time ASC, a.id ASC')}
+`;
+
 const toNumber = (value) => {
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : 0;
@@ -195,7 +207,7 @@ const normalizeCompany = (company) => ({
   instagram: cleanText(company?.instagram),
 });
 
-const buildDailyReport = async (pool, { date, timezone = 'America/Sao_Paulo' } = {}) => {
+const buildDailyReport = async (pool, { date, timezone = 'America/Sao_Paulo', companyId = null } = {}) => {
   if (!pool || typeof pool.query !== 'function') {
     throw new TypeError('A database pool with query(text, params) is required');
   }
@@ -204,11 +216,21 @@ const buildDailyReport = async (pool, { date, timezone = 'America/Sao_Paulo' } =
   }
 
   const tomorrowDate = addDaysToDateString(date, 1);
+  const completedQuery = companyId
+    ? COMPLETED_APPOINTMENTS_QUERY_BY_TENANT
+    : COMPLETED_APPOINTMENTS_QUERY;
+  const statusCountsQuery = companyId
+    ? STATUS_COUNTS_QUERY_BY_TENANT
+    : STATUS_COUNTS_QUERY;
+  const tomorrowQuery = companyId
+    ? TOMORROW_SCHEDULE_QUERY_BY_TENANT
+    : TOMORROW_SCHEDULE_QUERY;
+
   const [company, completedResult, statusCountsResult, tomorrowResult] = await Promise.all([
-    resolveBusinessInfo(pool),
-    pool.query(COMPLETED_APPOINTMENTS_QUERY, [date]),
-    pool.query(STATUS_COUNTS_QUERY, [date]),
-    pool.query(TOMORROW_SCHEDULE_QUERY, [tomorrowDate, TOMORROW_INCLUDED_STATUSES]),
+    resolveBusinessInfo(pool, { companyId }),
+    pool.query(completedQuery, companyId ? [date, companyId] : [date]),
+    pool.query(statusCountsQuery, companyId ? [date, companyId] : [date]),
+    pool.query(tomorrowQuery, companyId ? [tomorrowDate, TOMORROW_INCLUDED_STATUSES, companyId] : [tomorrowDate, TOMORROW_INCLUDED_STATUSES]),
   ]);
 
   const professionalMap = new Map();

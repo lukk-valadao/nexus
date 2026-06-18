@@ -11,12 +11,12 @@ class AvailabilityService {
 
   async getServices() {
     // Agora busca direto do banco de dados (tabela services)
-    return await db.getServices(true);
+    return await db.getServices(true, this.configs.__tenant?.companyId || this.configs.company?.company_id || null);
   }
 
   async getProfessionals() {
     // Agora busca direto do banco de dados (tabela professionals)
-    return await db.getProfessionals(true);
+    return await db.getProfessionals(true, this.configs.__tenant?.companyId || this.configs.company?.company_id || null);
   }
 
   getBookingRules() {
@@ -74,8 +74,9 @@ class AvailabilityService {
 
     const dateStr = date.toISOString().split('T')[0];
     const weekday = this.getWeekdayKey(date);
-    const appointments = await db.getAppointmentsByDateRange(dateStr, dateStr);
-    const blockedSlots = await db.getBlockedSlotsByDateRange(dateStr, dateStr);
+    const companyId = this.configs.__tenant?.companyId || this.configs.company?.company_id || null;
+    const appointments = await db.getAppointmentsByDateRange(dateStr, dateStr, { companyId });
+    const blockedSlots = await db.getBlockedSlotsByDateRange(dateStr, dateStr, { companyId });
 
     const eligibleProfessionals = professionalId
       ? allProfessionals.filter(p => p.id === professionalId)

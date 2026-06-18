@@ -60,24 +60,25 @@ const appointmentWithFinancialsSelect = `
     ) financial_items ON true
 `;
 
-const insertAppointmentFinancialItems = async (client, appointmentId, items) => {
+const insertAppointmentFinancialItems = async (client, appointmentId, items, companyId = null) => {
   if (!Array.isArray(items) || items.length === 0) return;
   const insertQuery = `
         INSERT INTO appointment_financial_items (
             appointment_id,
             professional_id,
-            item_type,
-            item_id,
-            description,
-            quantity,
-            unit_price,
-            gross_amount,
-            commission_percent,
-            commission_amount,
-            company_net_amount,
-            created_at,
-            updated_at
-        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)
+        item_type,
+        item_id,
+        description,
+        quantity,
+        unit_price,
+        gross_amount,
+        commission_percent,
+        commission_amount,
+        company_net_amount,
+        company_id,
+        created_at,
+        updated_at
+        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)
     `;
 
   for (const item of items) {
@@ -93,20 +94,34 @@ const insertAppointmentFinancialItems = async (client, appointmentId, items) => 
       item.commission_percent,
       item.commission_amount,
       item.company_net_amount,
+      companyId || item.company_id || null,
     ]);
   }
 };
 
-const fetchAppointmentWithFinancials = async (db, appointmentId) => {
-  const result = await db.query(`${appointmentWithFinancialsSelect} WHERE a.id = $1`, [appointmentId]);
+const fetchAppointmentWithFinancials = async (db, appointmentId, options = {}) => {
+  const params = [appointmentId];
+  let whereClause = 'WHERE a.id = $1';
+
+  if (options.companyId) {
+    params.push(options.companyId);
+    whereClause += ` AND a.company_id = $${params.length}`;
+  }
+
+  const result = await db.query(`${appointmentWithFinancialsSelect} ${whereClause}`, params);
   return result.rows[0] || null;
 };
 
-const addAppointmentItem = async (client, appointmentId, rawPayload) => {
-  const appRes = await client.query(
-    'SELECT id, service_id, service_name, price, items, total_price, professional_id FROM appointments WHERE id = $1 FOR UPDATE',
-    [appointmentId]
-  );
+const addAppointmentItem = async (client, appointmentId, rawPayload, companyId = null) => {
+  const selectParams = [appointmentId];
+  let selectQuery = 'SELECT id, company_id, service_id, service_name, price, items, total_price, professional_id FROM appointments WHERE id = $1';
+  if (companyId) {
+    selectParams.push(companyId);
+    selectQuery += ` AND company_id = $${selectParams.length}`;
+  }
+  selectQuery += ' FOR UPDATE';
+
+  const appRes = await client.query(selectQuery, selectParams);
   if (appRes.rowCount === 0) {
     const error = new Error('Appointment not found');
     error.code = 'APPOINTMENT_NOT_FOUND';
@@ -133,22 +148,40 @@ const addAppointmentItem = async (client, appointmentId, rawPayload) => {
   };
   const financials = await buildAppointmentFinancialItems(client, appointmentForRebuild);
   const newTotalPrice = financials.total_gross_amount;
+  const companyClause = appointment.company_id
+    ? 'company_id = $4'
+    : 'company_id IS NULL';
 
   await client.query(
-    'UPDATE appointments SET items = $1, total_price = $2, updated_at = CURRENT_TIMESTAMP WHERE id = $3',
-    [JSON.stringify(updatedItems), newTotalPrice, appointmentId]
+    `UPDATE appointments SET items = $1, total_price = $2, updated_at = CURRENT_TIMESTAMP WHERE id = $3 AND ${companyClause}`,
+    appointment.company_id
+      ? [JSON.stringify(updatedItems), newTotalPrice, appointmentId, appointment.company_id]
+      : [JSON.stringify(updatedItems), newTotalPrice, appointmentId]
   );
 
   if (appointment.professional_id) {
-    await client.query('DELETE FROM appointment_financial_items WHERE appointment_id = $1', [appointmentId]);
-    await insertAppointmentFinancialItems(client, appointmentId, financials.items);
+    await client.query(
+      appointment.company_id
+        ? 'DELETE FROM appointment_financial_items WHERE appointment_id = $1 AND company_id = $2'
+        : 'DELETE FROM appointment_financial_items WHERE appointment_id = $1 AND company_id IS NULL',
+      appointment.company_id ? [appointmentId, appointment.company_id] : [appointmentId]
+    );
+    await insertAppointmentFinancialItems(client, appointmentId, financials.items, appointment.company_id);
   }
 
-  return fetchAppointmentWithFinancials(client, appointmentId);
+  return fetchAppointmentWithFinancials(client, appointmentId, { companyId: companyId || appointment.company_id });
 };
 
-const completeAppointment = async (client, appointmentId) => {
-  const appointmentRes = await client.query('SELECT * FROM appointments WHERE id = $1 FOR UPDATE', [appointmentId]);
+const completeAppointment = async (client, appointmentId, companyId = null) => {
+  const selectParams = [appointmentId];
+  let selectQuery = 'SELECT * FROM appointments WHERE id = $1';
+  if (companyId) {
+    selectParams.push(companyId);
+    selectQuery += ` AND company_id = $${selectParams.length}`;
+  }
+  selectQuery += ' FOR UPDATE';
+
+  const appointmentRes = await client.query(selectQuery, selectParams);
   if (appointmentRes.rowCount === 0) {
     const error = new Error('Appointment not found');
     error.code = 'APPOINTMENT_NOT_FOUND';
@@ -159,25 +192,39 @@ const completeAppointment = async (client, appointmentId) => {
   const financials = await buildAppointmentFinancialItems(client, appointment);
 
   if (appointment.professional_id) {
-    await client.query('DELETE FROM appointment_financial_items WHERE appointment_id = $1', [appointmentId]);
-    await insertAppointmentFinancialItems(client, appointmentId, financials.items);
+    await client.query(
+      appointment.company_id
+        ? 'DELETE FROM appointment_financial_items WHERE appointment_id = $1 AND company_id = $2'
+        : 'DELETE FROM appointment_financial_items WHERE appointment_id = $1 AND company_id IS NULL',
+      appointment.company_id ? [appointmentId, appointment.company_id] : [appointmentId]
+    );
+    await insertAppointmentFinancialItems(client, appointmentId, financials.items, appointment.company_id || null);
   }
 
+  const updateClause = appointment.company_id ? 'company_id = $4' : 'company_id IS NULL';
   await client.query(
-    'UPDATE appointments SET status = $1, total_price = $2, finished_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = $3',
-    ['completed', financials.total_gross_amount, appointmentId]
+    `UPDATE appointments SET status = $1, total_price = $2, finished_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = $3 AND ${updateClause}`,
+    appointment.company_id
+      ? ['completed', financials.total_gross_amount, appointmentId, appointment.company_id || null]
+      : ['completed', financials.total_gross_amount, appointmentId]
   );
 
   return {
-    appointment: await fetchAppointmentWithFinancials(client, appointmentId),
+    appointment: await fetchAppointmentWithFinancials(client, appointmentId, { companyId: companyId || appointment.company_id || null }),
     financials,
   };
 };
 
 const getFinanceStats = async (pool, filters = {}) => {
   const { startDate, endDate, professional_id } = filters;
+  const companyId = filters.company_id || filters.companyId || null;
   let query = "WHERE a.status IN ('confirmed', 'completed')";
   const params = [];
+
+  if (companyId) {
+    params.push(companyId);
+    query += ` AND a.company_id = $${params.length}`;
+  }
 
   if (startDate && endDate) {
     params.push(startDate);
@@ -463,6 +510,7 @@ const getFinanceStats = async (pool, filters = {}) => {
 
 const getProfessionalFinanceSnapshot = async (pool, filters = {}) => {
   const { professionalId, startDate, endDate } = filters;
+  const companyId = filters.company_id || filters.companyId || null;
   if (!professionalId) {
     throw new Error('professionalId is required');
   }
@@ -475,6 +523,11 @@ const getProfessionalFinanceSnapshot = async (pool, filters = {}) => {
     query += ` AND a.appointment_date >= $${params.length}`;
     params.push(endDate);
     query += ` AND a.appointment_date <= $${params.length}`;
+  }
+
+  if (companyId) {
+    params.push(companyId);
+    query += ` AND a.company_id = $${params.length}`;
   }
 
   const summaryQuery = `

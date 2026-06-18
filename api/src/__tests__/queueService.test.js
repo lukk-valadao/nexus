@@ -65,24 +65,25 @@ function makeFakeClient(professionals = [], appointments = []) {
 test('queueService assigns round-robin across professionals and advances round', async () => {
   const profs = [ { id: 'a', name: 'Ana' }, { id: 'b', name: 'Beto' }, { id: 'c', name: 'Carlos' } ];
   const client = makeFakeClient(profs);
+  const companyId = 'company-a';
 
-  const first = await selectNextProfessional(client, null);
+  const first = await selectNextProfessional(client, companyId);
   assert.strictEqual(first.id, 'a', 'First selection should be first professional');
 
-  const second = await selectNextProfessional(client, null);
+  const second = await selectNextProfessional(client, companyId);
   assert.strictEqual(second.id, 'b', 'Second selection should be second professional');
 
-  const third = await selectNextProfessional(client, null);
+  const third = await selectNextProfessional(client, companyId);
   assert.strictEqual(third.id, 'c', 'Third selection should be third professional');
 
-  const fourth = await selectNextProfessional(client, null);
+  const fourth = await selectNextProfessional(client, companyId);
   // After all have received, round should advance and selection returns to first
   assert.strictEqual(fourth.id, 'a', 'Fourth selection should loop back to first professional after round advance');
 });
 
 test('queueService returns null when no active professionals', async () => {
   const client = makeFakeClient([]);
-  const chosen = await selectNextProfessional(client, null);
+  const chosen = await selectNextProfessional(client, 'company-a');
   assert.strictEqual(chosen, null);
 });
 
@@ -93,8 +94,9 @@ test('queueService keeps round-robin as tie-breaker on equal weighted load', asy
     { professional_id: 'b', appointment_date: '2026-06-01', status: 'confirmed' },
   ];
   const client = makeFakeClient(profs, appointments);
+  const companyId = 'company-a';
 
-  const snapshot = await getQueueSnapshot(client, null, '2026-06-01');
+  const snapshot = await getQueueSnapshot(client, companyId, '2026-06-01');
 
   assert.strictEqual(snapshot.da_vez_rodizio?.id, 'a');
   assert.strictEqual(snapshot.recomendado_agora?.id, 'a');
@@ -107,8 +109,9 @@ test('queueService recommends lower weighted load when only one candidate avoids
     { professional_id: 'luciano', appointment_date: '2026-06-01', status: 'scheduled' },
   ];
   const client = makeFakeClient(profs, appointments);
+  const companyId = 'company-a';
 
-  const snapshot = await getQueueSnapshot(client, null, '2026-06-01');
+  const snapshot = await getQueueSnapshot(client, companyId, '2026-06-01');
 
   assert.strictEqual(snapshot.da_vez_rodizio?.id, 'davi');
   assert.strictEqual(snapshot.recomendado_agora?.id, 'davi');
@@ -121,8 +124,9 @@ test('queueService keeps single active professional as round-robin and recommend
     { professional_id: 'solo', appointment_date: '2026-06-01', status: 'scheduled' },
   ];
   const client = makeFakeClient(profs, appointments);
+  const companyId = 'company-a';
 
-  const snapshot = await getQueueSnapshot(client, null, '2026-06-01');
+  const snapshot = await getQueueSnapshot(client, companyId, '2026-06-01');
 
   assert.strictEqual(snapshot.da_vez_rodizio?.id, 'solo');
   assert.strictEqual(snapshot.recomendado_agora?.id, 'solo');

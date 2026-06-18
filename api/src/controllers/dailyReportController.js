@@ -1,6 +1,7 @@
 const { buildDailyReport } = require('../services/dailyReportService');
 const { buildDailyReportPdf } = require('../services/dailyReportPdfService');
 const { sendDailyReportEmail } = require('../services/dailyReportEmailService');
+const { requireTenantContext } = require('../middleware/tenantContext');
 
 const DEFAULT_TIMEZONE = 'America/Sao_Paulo';
 
@@ -24,6 +25,9 @@ const createGetDailyReportHandler = ({
   getCurrentDate = getSaoPauloCurrentDate,
 } = {}) => {
   return async function getDailyReportHandler(req, res) {
+    const companyId = requireTenantContext(req, res);
+    if (!companyId) return undefined;
+
     const rawDate = typeof req.query?.date === 'string' ? req.query.date.trim() : '';
     const date = rawDate || getCurrentDate();
 
@@ -37,6 +41,7 @@ const createGetDailyReportHandler = ({
       const report = await buildReport(req.app.locals.pool, {
         date,
         timezone: DEFAULT_TIMEZONE,
+        companyId,
       });
       return res.json(report);
     } catch (err) {
@@ -54,6 +59,9 @@ const createGetDailyReportPdfHandler = ({
   getCurrentDate = getSaoPauloCurrentDate,
 } = {}) => {
   return async function getDailyReportPdfHandler(req, res) {
+    const companyId = requireTenantContext(req, res);
+    if (!companyId) return undefined;
+
     const rawDate = typeof req.query?.date === 'string' ? req.query.date.trim() : '';
     const date = rawDate || getCurrentDate();
 
@@ -67,6 +75,7 @@ const createGetDailyReportPdfHandler = ({
       const report = await buildReport(req.app.locals.pool, {
         date,
         timezone: DEFAULT_TIMEZONE,
+        companyId,
       });
       const pdfBuffer = await buildPdf(report);
 
@@ -89,6 +98,9 @@ const createSendDailyReportHandler = ({
   getCurrentDate = getSaoPauloCurrentDate,
 } = {}) => {
   return async function sendDailyReportHandler(req, res) {
+    const companyId = requireTenantContext(req, res);
+    if (!companyId) return undefined;
+
     const rawDate = typeof req.body?.date === 'string' ? req.body.date.trim() : '';
     const date = rawDate || getCurrentDate();
     const to = Array.isArray(req.body?.to) ? req.body.to : req.body?.to;
@@ -103,6 +115,7 @@ const createSendDailyReportHandler = ({
       const report = await buildReport(req.app.locals.pool, {
         date,
         timezone: DEFAULT_TIMEZONE,
+        companyId,
       });
       const pdfBuffer = await buildPdf(report);
       const result = await sendEmail({
@@ -111,6 +124,7 @@ const createSendDailyReportHandler = ({
         to,
         pdfBuffer,
         pool: req.app.locals.pool,
+        companyId,
       });
 
       return res.json({

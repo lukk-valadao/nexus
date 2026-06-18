@@ -132,6 +132,7 @@ class CustomerRecognitionFlow extends BaseFlow {
   async _analyzeAndWelcome(session, message, context) {
     const userId = message.from;
     const db = context.services?.db;
+    const companyId = context.configs?.__tenant?.companyId || context.configs?.company?.company_id || null;
 
     if (!db) {
       // Sem serviço de banco de dados (fallback seguro de menu)
@@ -145,7 +146,7 @@ class CustomerRecognitionFlow extends BaseFlow {
     }
 
     // 1. Verifica agendamento futuro ativo
-    const activeAppointments = await db.getUserActiveAppointments(userId);
+      const activeAppointments = await db.getUserActiveAppointments(userId, companyId);
     if (activeAppointments && activeAppointments.length > 0) {
       const apt = activeAppointments[0];
       const serviceName = apt.service_name || 'Corte';
@@ -170,8 +171,8 @@ class CustomerRecognitionFlow extends BaseFlow {
     let lastCompleted = null;
     try {
       const res = await db.pool.query(
-        "SELECT * FROM appointments WHERE phone_id = $1 AND status = 'completed' ORDER BY appointment_date DESC, appointment_time DESC LIMIT 1",
-        [userId]
+        "SELECT * FROM appointments WHERE phone_id = $1 AND company_id = $2 AND status = 'completed' ORDER BY appointment_date DESC, appointment_time DESC LIMIT 1",
+        [userId, companyId]
       );
       lastCompleted = res.rows[0];
     } catch (e) {

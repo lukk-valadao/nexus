@@ -9,12 +9,12 @@ const OPERATIONAL_STATUS_WEIGHTS = {
 const OPERATIONAL_STATUSES = Object.keys(OPERATIONAL_STATUS_WEIGHTS);
 
 async function getActiveProfessionals(client, companyId = null) {
-  const profsRes = companyId
-    ? await client.query(
-        'SELECT id, name FROM professionals WHERE active = true AND company_id = $1 ORDER BY name ASC',
-        [companyId]
-      )
-    : await client.query('SELECT id, name FROM professionals WHERE active = true ORDER BY name ASC');
+  if (!companyId) return [];
+
+  const profsRes = await client.query(
+    'SELECT id, name FROM professionals WHERE active = true AND company_id = $1 ORDER BY name ASC',
+    [companyId]
+  );
 
   return profsRes.rows.map((row) => ({ id: row.id, name: row.name }));
 }
@@ -39,15 +39,23 @@ async function getQueueCycleState(client, companyId = null, options = {}) {
     };
   }
 
-  const assignedRes = companyId
-    ? await client.query(
-        'SELECT professional_id FROM tanto_faz_assignments WHERE round = $1 AND company_id = $2',
-        [currentRound, companyId]
-      )
-    : await client.query(
-        'SELECT professional_id FROM tanto_faz_assignments WHERE round = $1 AND company_id IS NULL',
-        [currentRound]
-      );
+  if (!companyId) {
+    return {
+      currentRound,
+      effectiveRound: currentRound,
+      active: [],
+      assignedIds: new Set(),
+      assignedInRound: [],
+      available: [],
+      cyclePool: [],
+      roundWrapped: false,
+    };
+  }
+
+  const assignedRes = await client.query(
+    'SELECT professional_id FROM tanto_faz_assignments WHERE round = $1 AND company_id = $2',
+    [currentRound, companyId]
+  );
 
   const assignedInRound = assignedRes.rows.map((row) => row.professional_id);
   const assignedIds = new Set(assignedInRound);
@@ -70,9 +78,8 @@ async function getQueueCycleState(client, companyId = null, options = {}) {
 async function getOperationalLoadMap(client, appointmentDate, companyId = null) {
   if (!appointmentDate) return new Map();
 
-  const params = [appointmentDate, OPERATIONAL_STATUSES];
-  const companyClause = companyId ? 'AND p.company_id = $3' : '';
-  if (companyId) params.push(companyId);
+  if (!companyId) return new Map();
+  const params = [appointmentDate, OPERATIONAL_STATUSES, companyId];
 
   const loadRes = await client.query(
     `
@@ -85,7 +92,7 @@ async function getOperationalLoadMap(client, appointmentDate, companyId = null) 
       WHERE a.appointment_date = $1
         AND a.professional_id IS NOT NULL
         AND a.status = ANY($2)
-        ${companyClause}
+        AND p.company_id = $3
       GROUP BY a.professional_id, a.status
     `,
     params

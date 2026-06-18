@@ -41,7 +41,9 @@ test('buildAppointmentReceipt uses appointment_financial_items when available', 
         return {
           rowCount: 1,
           rows: [{
+            category: 'company',
             key: 'empresa',
+            company_id: null,
             value: {
               nome: 'Barbearia Estilo & Navalha',
               telefone_atendimento: '5511999998888',

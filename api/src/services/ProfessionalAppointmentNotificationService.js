@@ -136,7 +136,7 @@ class ProfessionalAppointmentNotificationService {
       return this.logSkipped(appointment, 'cancelled_appointment');
     }
 
-    const professional = await this.loadProfessional(appointment.professional_id);
+    const professional = await this.loadProfessional(appointment.professional_id, appointment.company_id || null);
     if (!professional) {
       return this.logSkipped(appointment, 'professional_not_found');
     }
@@ -240,15 +240,24 @@ class ProfessionalAppointmentNotificationService {
 
     if (!appointmentInput?.id) return null;
 
-    const result = await this.pool.query('SELECT * FROM appointments WHERE id = $1', [appointmentInput.id]);
+    const params = [appointmentInput.id];
+    let query = 'SELECT * FROM appointments WHERE id = $1';
+    if (appointmentInput.company_id) {
+      params.push(appointmentInput.company_id);
+      query += ' AND company_id = $2';
+    }
+    const result = await this.pool.query(query, params);
     return result.rows[0] || null;
   }
 
-  async loadProfessional(professionalId) {
-    const result = await this.pool.query(
-      'SELECT id, name, phone, whatsapp_number, notify_new_appointments FROM professionals WHERE id = $1',
-      [professionalId]
-    );
+  async loadProfessional(professionalId, companyId = null) {
+    const params = [professionalId];
+    let query = 'SELECT id, name, phone, whatsapp_number, notify_new_appointments FROM professionals WHERE id = $1';
+    if (companyId) {
+      params.push(companyId);
+      query += ' AND company_id = $2';
+    }
+    const result = await this.pool.query(query, params);
     return result.rows[0] || null;
   }
 
@@ -266,18 +275,19 @@ class ProfessionalAppointmentNotificationService {
     const isNewAppointment = type === 'new_appointment';
     const query = isNewAppointment
       ? `INSERT INTO appointment_notifications (
-          appointment_id, professional_id, type, channel, recipient, status, payload, created_at
-        ) VALUES ($1, $2, $3, 'whatsapp', $4, 'pending', $5, CURRENT_TIMESTAMP)
+          appointment_id, professional_id, company_id, type, channel, recipient, status, payload, created_at
+        ) VALUES ($1, $2, $3, $4, 'whatsapp', $5, 'pending', $6, CURRENT_TIMESTAMP)
         ON CONFLICT (appointment_id, professional_id, type) WHERE type = 'new_appointment' DO NOTHING
         RETURNING *`
       : `INSERT INTO appointment_notifications (
-          appointment_id, professional_id, type, channel, recipient, status, payload, created_at
-        ) VALUES ($1, $2, $3, 'whatsapp', $4, 'pending', $5, CURRENT_TIMESTAMP)
+          appointment_id, professional_id, company_id, type, channel, recipient, status, payload, created_at
+        ) VALUES ($1, $2, $3, $4, 'whatsapp', $5, 'pending', $6, CURRENT_TIMESTAMP)
         RETURNING *`;
 
     const result = await this.pool.query(query, [
       appointment.id,
       professional.id,
+      appointment.company_id || null,
       type,
       recipientDigits,
       payload,
@@ -294,8 +304,8 @@ class ProfessionalAppointmentNotificationService {
     });
     await this.pool.query(
       `INSERT INTO appointment_notifications (
-        appointment_id, professional_id, type, channel, recipient, status, payload, error_message, created_at
-      ) VALUES ($1, $2, $3, 'whatsapp', $4, 'skipped', $5, $6, CURRENT_TIMESTAMP)
+        appointment_id, professional_id, company_id, type, channel, recipient, status, payload, error_message, created_at
+      ) VALUES ($1, $2, $3, $4, 'whatsapp', $5, 'skipped', $6, $7, CURRENT_TIMESTAMP)
       ON CONFLICT (appointment_id, professional_id, type) WHERE type = 'new_appointment' DO UPDATE SET
         status = EXCLUDED.status,
         payload = EXCLUDED.payload,
@@ -303,6 +313,7 @@ class ProfessionalAppointmentNotificationService {
       [
         appointment.id,
         professional?.id || appointment.professional_id || null,
+        appointment.company_id || null,
         type,
         recipientOverride || normalizeWhatsAppDigits(professional?.whatsapp_number || professional?.phone || ''),
         JSON.stringify({ reason, type }),

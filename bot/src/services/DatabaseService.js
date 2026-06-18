@@ -1,5 +1,6 @@
 const { Pool } = require('pg');
 const { SessionEncryption } = require('../security/sessionEncryption');
+const { createTenantSettingsStore, normalizeCompanyId } = require('./tenantSettingsStore');
 
 function normalizePhoneDigits(value) {
     return String(value || '').replace(/\D/g, '');
@@ -57,6 +58,27 @@ class DatabaseService {
             port: process.env.DB_PORT || 5432,
         });
         this.sessionEncryption = this.createSessionEncryption();
+        this.settingsStore = createTenantSettingsStore({
+            query: (text, params) => this.pool.query(text, params),
+            ttlMs: Math.max(1000, Number(process.env.SETTINGS_CACHE_TTL_MS || 60_000)),
+            fallbackLogger: ({ companyId, fallbackEntries }) => {
+                console.warn('[BOT SETTINGS FALLBACK] Using global fallback settings', {
+                    companyId,
+                    fallbackKeys: fallbackEntries.map((entry) => `${entry.category}.${entry.key}`),
+                });
+            },
+        });
+    }
+
+    async _resolveCompanyId(companyId = null) {
+        const normalized = normalizeCompanyId(companyId);
+        if (normalized) return normalized;
+        const contextCompanyId = normalizeCompanyId(this.currentTenantCompanyId);
+        if (contextCompanyId) return contextCompanyId;
+        return normalizeCompanyId(
+            process.env.BOT_DEFAULT_COMPANY_ID ||
+            process.env.DEFAULT_COMPANY_ID
+        );
     }
 
     createSessionEncryption() {
@@ -82,45 +104,83 @@ class DatabaseService {
         return this.sessionEncryption.decryptJson(context);
     }
 
-    async getSettings() {
-        const result = await this.pool.query('SELECT category, key, value FROM settings');
-        const configs = {};
-        
-        result.rows.forEach(row => {
-            if (!configs[row.category]) {
-                configs[row.category] = {};
-            }
-            configs[row.category][row.key] = row.value;
-        });
-        
-        return configs;
+    async resolveDefaultTenantCompanyId() {
+        const explicitCompanyId = normalizeCompanyId(
+            process.env.BOT_DEFAULT_COMPANY_ID ||
+            process.env.DEFAULT_COMPANY_ID
+        );
+
+        if (explicitCompanyId) {
+            return explicitCompanyId;
+        }
+
+        return this.settingsStore.resolveDefaultCompanyId();
     }
 
-    async saveLead(lead) {
+    invalidateSettingsCache(companyId = null) {
+        this.settingsStore.invalidate(companyId);
+    }
+
+    async getSettings(options = {}) {
+        const companyId = normalizeCompanyId(
+            options.companyId !== undefined
+                ? options.companyId
+                : await this.resolveDefaultTenantCompanyId()
+        );
+        const allowGlobalFallback = options.allowGlobalFallback !== false;
+        const result = await this.settingsStore.loadAll({
+            companyId,
+            allowGlobalFallback,
+            useCache: options.useCache !== false,
+        });
+
+        return result.configs;
+    }
+
+    async getSettingValue(category, key, options = {}) {
+        const companyId = normalizeCompanyId(
+            options.companyId !== undefined
+                ? options.companyId
+                : await this.resolveDefaultTenantCompanyId()
+        );
+        const result = await this.settingsStore.getSetting({
+            companyId,
+            category,
+            key,
+            allowGlobalFallback: options.allowGlobalFallback !== false,
+            required: options.required === true,
+        });
+        return result.value;
+    }
+
+    async saveLead(lead, companyId = null) {
+        const resolvedCompanyId = await this._resolveCompanyId(companyId);
         const { nome, telefone, email, tipo_fluxo, protocolo, historico_resumo, ...detalhes } = lead;
         
         // Usamos o telefone como ID único do Lead (Perfil de Contato)
         const leadId = telefone;
 
         const leadQuery = `
-            INSERT INTO leads (id, nome, telefone, email)
-            VALUES ($1, $2, $3, $4)
-            ON CONFLICT (id) DO UPDATE SET
+            INSERT INTO leads (id, nome, telefone, email, company_id)
+            VALUES ($1, $2, $3, $4, $5)
+            ON CONFLICT (id, company_id) DO UPDATE SET
                 nome = EXCLUDED.nome,
                 email = EXCLUDED.email,
+                company_id = COALESCE(EXCLUDED.company_id, leads.company_id),
                 salvo_em = CURRENT_TIMESTAMP,
                 oculto = false
         `;
-        const leadValues = [leadId, nome, telefone, email];
+        const leadValues = [leadId, nome, telefone, email, resolvedCompanyId];
 
         const requestQuery = `
-            INSERT INTO requests (lead_id, tipo_fluxo, protocolo, detalhes, historico_resumo)
-            VALUES ($1, $2, $3, $4, $5)
+            INSERT INTO requests (lead_id, tipo_fluxo, protocolo, detalhes, historico_resumo, company_id)
+            VALUES ($1, $2, $3, $4, $5, $6)
         `;
         const requestValues = [
             leadId, tipo_fluxo, protocolo, 
             JSON.stringify(detalhes || {}), 
-            JSON.stringify(historico_resumo || [])
+            JSON.stringify(historico_resumo || []),
+            resolvedCompanyId,
         ];
 
         try {
@@ -131,12 +191,13 @@ class DatabaseService {
         }
     }
 
-    async updateMetrics(metrics) {
+    async updateMetrics(metrics, companyId = null) {
+        const resolvedCompanyId = await this._resolveCompanyId(companyId);
         const today = new Date().toISOString().split('T')[0];
         const query = `
-            INSERT INTO metrics (date, total_mensagens, respostas_corretas, fallbacks_acionados, fluxos_concluidos, comandos_globais, ia_requests, intencoes_nao_mapeadas)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-            ON CONFLICT (date) DO UPDATE SET
+            INSERT INTO metrics (date, company_id, total_mensagens, respostas_corretas, fallbacks_acionados, fluxos_concluidos, comandos_globais, ia_requests, intencoes_nao_mapeadas)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+            ON CONFLICT (date, company_id) DO UPDATE SET
                 total_mensagens = metrics.total_mensagens + EXCLUDED.total_mensagens,
                 respostas_corretas = metrics.respostas_corretas + EXCLUDED.respostas_corretas,
                 fallbacks_acionados = metrics.fallbacks_acionados + EXCLUDED.fallbacks_acionados,
@@ -149,6 +210,7 @@ class DatabaseService {
 
         const values = [
             today,
+            resolvedCompanyId,
             metrics.total_mensagens || 0,
             metrics.respostas_corretas || 0,
             metrics.fallbacks_acionados || 0,
@@ -165,11 +227,12 @@ class DatabaseService {
         }
     }
 
-    async saveSession(phone_id, estado) {
+    async saveSession(phone_id, estado, companyId = null) {
+         const resolvedCompanyId = await this._resolveCompanyId(companyId);
          const query = `
-            INSERT INTO sessions (phone_id, nome, etapa, fluxo_atual, passo_atual, contexto, aguardando_validacao, contador_fallback, servico_selecionado, protocolo_atual)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-            ON CONFLICT (phone_id) DO UPDATE SET
+            INSERT INTO sessions (phone_id, company_id, nome, etapa, fluxo_atual, passo_atual, contexto, aguardando_validacao, contador_fallback, servico_selecionado, protocolo_atual)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+            ON CONFLICT (phone_id, company_id) DO UPDATE SET
                 nome = EXCLUDED.nome,
                 etapa = EXCLUDED.etapa,
                 fluxo_atual = EXCLUDED.fluxo_atual,
@@ -182,7 +245,7 @@ class DatabaseService {
                 updated_at = CURRENT_TIMESTAMP
          `;
          const values = [
-             phone_id, estado.nome, estado.etapa, estado.fluxo_atual, estado.passo_atual,
+             phone_id, resolvedCompanyId, estado.nome, estado.etapa, estado.fluxo_atual, estado.passo_atual,
              JSON.stringify(this.encryptSessionContext(estado.contexto || {})), estado.aguardando_validacao, estado.contador_fallback,
              estado.servico_selecionado, estado.protocolo_atual
          ];
@@ -193,9 +256,11 @@ class DatabaseService {
          }
     }
 
-    async getSession(phone_id) {
+    async getSession(phone_id, companyId = null) {
          try {
-             const result = await this.pool.query('SELECT * FROM sessions WHERE phone_id = $1', [phone_id]);
+             const resolvedCompanyId = await this._resolveCompanyId(companyId);
+             if (!resolvedCompanyId) return null;
+             const result = await this.pool.query('SELECT * FROM sessions WHERE phone_id = $1 AND company_id = $2', [phone_id, resolvedCompanyId]);
              if (result.rows.length > 0) {
                  const session = result.rows[0];
                  session.contexto = this.decryptSessionContext(session.contexto);
@@ -259,12 +324,30 @@ class DatabaseService {
         }
     }
 
-    async getProfessionals(activeOnly = true) {
+    async getProfessionals(activeOnly = true, companyId = null) {
         try {
-            const query = activeOnly
-                ? 'SELECT p.* FROM professionals p INNER JOIN users u ON u.professional_id = p.id WHERE u.active = true ORDER BY p.name ASC'
-                : 'SELECT p.* FROM professionals p INNER JOIN users u ON u.professional_id = p.id ORDER BY p.name ASC';
-            const result = await this.pool.query(query);
+            const normalizedCompanyId = await this._resolveCompanyId(companyId);
+            const params = [];
+            let query = `
+                SELECT p.*
+                  FROM professionals p
+                  INNER JOIN users u ON u.professional_id = p.id
+                 WHERE u.role = 'professional'
+            `;
+
+            if (activeOnly) {
+                query += ' AND u.active = true AND p.active = true';
+            }
+
+            if (normalizedCompanyId) {
+                params.push(normalizedCompanyId);
+                query += ` AND p.company_id = $${params.length}`;
+            } else {
+                return [];
+            }
+
+            query += ' ORDER BY p.name ASC';
+            const result = await this.pool.query(query, params);
             return result.rows;
         } catch (error) {
             console.error('Erro ao obter profissionais do DB:', error.message);
@@ -272,10 +355,12 @@ class DatabaseService {
         }
     }
 
-    async getProfessionalByWhatsApp(phoneIdOrNumber) {
+    async getProfessionalByWhatsApp(phoneIdOrNumber, companyId = null) {
         try {
             const candidates = buildPhoneCandidates(String(phoneIdOrNumber || '').replace('@c.us', ''));
             if (!candidates.length) return null;
+            const resolvedCompanyId = await this._resolveCompanyId(companyId);
+            if (!resolvedCompanyId) return null;
 
             const query = `
                 SELECT
@@ -294,12 +379,14 @@ class DatabaseService {
                 WHERE p.active = true
                   AND u.active = true
                   AND u.role = 'professional'
+                  AND p.company_id = $2
+                  AND u.company_id = $2
                   AND regexp_replace(COALESCE(NULLIF(p.whatsapp_number, ''), NULLIF(p.phone, ''), ''), '\\D', '', 'g') = ANY($1::text[])
                 ORDER BY p.updated_at DESC NULLS LAST, p.created_at DESC NULLS LAST
                 LIMIT 1
             `;
 
-            const result = await this.pool.query(query, [candidates]);
+            const result = await this.pool.query(query, [candidates, resolvedCompanyId]);
             return result.rows[0] || null;
         } catch (error) {
             console.error('Erro ao obter profissional pelo WhatsApp:', error.message);
@@ -307,9 +394,11 @@ class DatabaseService {
         }
     }
 
-    async findPhoneOwner(phoneIdOrNumber, { excludeCustomerPhoneId = null, excludeProfessionalId = null } = {}) {
+    async findPhoneOwner(phoneIdOrNumber, { excludeCustomerPhoneId = null, excludeProfessionalId = null, companyId = null } = {}) {
         const candidates = buildPhoneCandidates(phoneIdOrNumber);
         if (!candidates.length) return null;
+        const resolvedCompanyId = await this._resolveCompanyId(companyId);
+        if (!resolvedCompanyId) return null;
 
         try {
             const customerQuery = `
@@ -326,10 +415,11 @@ class DatabaseService {
                         AND regexp_replace(c.phone_id, '\\D', '', 'g') = ANY($1::text[])
                     )
                 )
+                  AND c.company_id = $3
                   AND ($2::text IS NULL OR c.phone_id <> $2)
                 LIMIT 1
             `;
-            const customerRes = await this.pool.query(customerQuery, [candidates, excludeCustomerPhoneId]);
+            const customerRes = await this.pool.query(customerQuery, [candidates, excludeCustomerPhoneId, resolvedCompanyId]);
             if (customerRes.rowCount > 0) {
                 return customerRes.rows[0];
             }
@@ -342,10 +432,11 @@ class DatabaseService {
                     COALESCE(NULLIF(p.whatsapp_number, ''), NULLIF(p.phone, '')) AS owner_phone
                 FROM professionals p
                 WHERE regexp_replace(COALESCE(NULLIF(p.whatsapp_number, ''), NULLIF(p.phone, ''), ''), '\\D', '', 'g') = ANY($1::text[])
+                  AND p.company_id = $3
                   AND ($2::text IS NULL OR p.id <> $2)
                 LIMIT 1
             `;
-            const professionalRes = await this.pool.query(professionalQuery, [candidates, excludeProfessionalId]);
+            const professionalRes = await this.pool.query(professionalQuery, [candidates, excludeProfessionalId, resolvedCompanyId]);
             return professionalRes.rows[0] || null;
         } catch (error) {
             console.error('Erro ao verificar dono do telefone:', error.message);
@@ -361,12 +452,13 @@ class DatabaseService {
         return true;
     }
 
-    async authenticateProfessionalSession(phoneIdOrNumber, password) {
+    async authenticateProfessionalSession(phoneIdOrNumber, password, companyId = null) {
         const axios = require('axios');
         const fs = require('fs');
         const isDocker = fs.existsSync('/.dockerenv') || process.env.DB_HOST === 'db';
         const apiBaseUrl = isDocker ? 'http://api:3001' : 'http://localhost:3001';
         const apiKey = process.env.ADMIN_API_KEY;
+        const resolvedCompanyId = await this._resolveCompanyId(companyId);
 
         try {
             const response = await axios.post(`${apiBaseUrl}/api/internal/professionals/authenticate`, {
@@ -376,6 +468,7 @@ class DatabaseService {
                 headers: {
                     'Content-Type': 'application/json',
                     'x-api-key': apiKey,
+                    ...(resolvedCompanyId ? { 'x-tenant-id': resolvedCompanyId } : {}),
                 },
                 timeout: 4000,
             });
@@ -389,12 +482,13 @@ class DatabaseService {
         }
     }
 
-    async getProfessionalFinanceSummary(professionalId, startDate, endDate) {
+    async getProfessionalFinanceSummary(professionalId, startDate, endDate, companyId = null) {
         const axios = require('axios');
         const fs = require('fs');
         const isDocker = fs.existsSync('/.dockerenv') || process.env.DB_HOST === 'db';
         const apiBaseUrl = isDocker ? 'http://api:3001' : 'http://localhost:3001';
         const apiKey = process.env.ADMIN_API_KEY;
+        const resolvedCompanyId = await this._resolveCompanyId(companyId);
 
         try {
             const response = await axios.get(`${apiBaseUrl}/api/internal/professionals/${encodeURIComponent(professionalId)}/finance-summary`, {
@@ -404,6 +498,7 @@ class DatabaseService {
                 },
                 headers: {
                     'x-api-key': apiKey,
+                    ...(resolvedCompanyId ? { 'x-tenant-id': resolvedCompanyId } : {}),
                 },
                 timeout: 4000,
             });
@@ -414,12 +509,25 @@ class DatabaseService {
         }
     }
 
-    async getServices(activeOnly = true) {
+    async getServices(activeOnly = true, companyId = null) {
         try {
-            const query = activeOnly
-                ? 'SELECT * FROM services WHERE active = true ORDER BY category ASC, name ASC'
-                : 'SELECT * FROM services ORDER BY category ASC, name ASC';
-            const result = await this.pool.query(query);
+            const normalizedCompanyId = await this._resolveCompanyId(companyId);
+            const params = [];
+            let query = 'SELECT * FROM services WHERE 1 = 1';
+
+            if (activeOnly) {
+                query += ' AND active = true';
+            }
+
+            if (normalizedCompanyId) {
+                params.push(normalizedCompanyId);
+                query += ` AND company_id = $${params.length}`;
+            } else {
+                return [];
+            }
+
+            query += ' ORDER BY category ASC, name ASC';
+            const result = await this.pool.query(query, params);
             return result.rows;
         } catch (error) {
             console.error('Erro ao obter serviços do DB:', error.message);
@@ -427,13 +535,26 @@ class DatabaseService {
         }
     }
 
-    async getProducts(activeOnly = true) {
+    async getProducts(activeOnly = true, companyId = null) {
         try {
             // Aliasing selling_price -> price para compatibilidade com o bot
-            const query = activeOnly
-                ? 'SELECT *, selling_price as price FROM products WHERE active = true AND show_in_bot = true AND stock_quantity > 0 ORDER BY name ASC'
-                : 'SELECT *, selling_price as price FROM products ORDER BY name ASC';
-            const result = await this.pool.query(query);
+            const normalizedCompanyId = await this._resolveCompanyId(companyId);
+            const params = [];
+            let query = 'SELECT *, selling_price as price FROM products WHERE 1 = 1';
+
+            if (activeOnly) {
+                query += ' AND active = true AND show_in_bot = true AND stock_quantity > 0';
+            }
+
+            if (normalizedCompanyId) {
+                params.push(normalizedCompanyId);
+                query += ` AND company_id = $${params.length}`;
+            } else {
+                return [];
+            }
+
+            query += ' ORDER BY name ASC';
+            const result = await this.pool.query(query, params);
             return result.rows;
         } catch (error) {
             console.error('Erro ao obter produtos do DB:', error.message);
@@ -441,14 +562,17 @@ class DatabaseService {
         }
     }
 
-    async getAppointmentsByDateRange(dateFrom, dateTo, { professionalId = null, statuses = ['scheduled', 'confirmed'] } = {}) {
+    async getAppointmentsByDateRange(dateFrom, dateTo, { professionalId = null, statuses = ['scheduled', 'confirmed'], companyId = null } = {}) {
         try {
-            const params = [dateFrom, dateTo, statuses];
+            const resolvedCompanyId = await this._resolveCompanyId(companyId);
+            if (!resolvedCompanyId) return [];
+            const params = [dateFrom, dateTo, statuses, resolvedCompanyId];
             let query = `
                 SELECT *
                 FROM appointments
                 WHERE appointment_date BETWEEN $1 AND $2
                   AND status = ANY($3)
+                  AND company_id = $4
             `;
 
             if (professionalId) {
@@ -465,14 +589,17 @@ class DatabaseService {
         }
     }
 
-    async getBlockedSlotsByDateRange(dateFrom, dateTo, { professionalId = null } = {}) {
+    async getBlockedSlotsByDateRange(dateFrom, dateTo, { professionalId = null, companyId = null } = {}) {
         try {
-            const params = [dateFrom, dateTo];
+            const resolvedCompanyId = await this._resolveCompanyId(companyId);
+            if (!resolvedCompanyId) return [];
+            const params = [dateFrom, dateTo, resolvedCompanyId];
             let query = `
                 SELECT *
                 FROM blocked_slots
                 WHERE appointment_date BETWEEN $1 AND $2
                   AND active = true
+                  AND company_id = $3
             `;
 
             if (professionalId) {
@@ -489,15 +616,18 @@ class DatabaseService {
         }
     }
 
-    async countActiveAppointmentsByPhone(phoneId) {
+    async countActiveAppointmentsByPhone(phoneId, companyId = null) {
         try {
+            const resolvedCompanyId = await this._resolveCompanyId(companyId);
+            if (!resolvedCompanyId) return 0;
             const result = await this.pool.query(
                 `SELECT COUNT(*)::int AS total
                  FROM appointments
                  WHERE phone_id = $1
+                   AND company_id = $2
                    AND status IN ('scheduled', 'confirmed')
                    AND appointment_date >= CURRENT_DATE`,
-                [phoneId]
+                [phoneId, resolvedCompanyId]
             );
             return result.rows[0]?.total || 0;
         } catch (error) {
@@ -545,7 +675,8 @@ class DatabaseService {
             const response = await axios.post(`${apiBaseUrl}/api/appointments`, payload, {
                 headers: {
                     'Content-Type': 'application/json',
-                    'x-api-key': apiKey
+                    'x-api-key': apiKey,
+                    ...(payload.company_id ? { 'x-tenant-id': payload.company_id } : {}),
                 }
             });
             return response.data;
@@ -561,9 +692,11 @@ class DatabaseService {
     // ================================================
     // CUSTOMERS — Gerenciamento de Clientes (Área do Cliente)
     // ================================================
-    async getCustomer(phoneId) {
+    async getCustomer(phoneId, companyId = null) {
         try {
-            const result = await this.pool.query('SELECT * FROM customers WHERE phone_id = $1', [phoneId]);
+            const resolvedCompanyId = await this._resolveCompanyId(companyId);
+            if (!resolvedCompanyId) return null;
+            const result = await this.pool.query('SELECT * FROM customers WHERE phone_id = $1 AND company_id = $2', [phoneId, resolvedCompanyId]);
             return result.rows[0] || null;
         } catch (error) {
             console.error('Erro ao obter cliente do DB:', error.message);
@@ -571,12 +704,16 @@ class DatabaseService {
         }
     }
 
-    async saveCustomer(customer) {
+    async saveCustomer(customer, companyId = null) {
+        const resolvedCompanyId = await this._resolveCompanyId(companyId || customer.company_id);
+        if (!resolvedCompanyId) {
+            throw new Error('Tenant context is required to save customer');
+        }
         const { phone_id, name, email, password_hash, whatsapp, preferences = {}, metadata = {} } = customer;
         const query = `
-            INSERT INTO customers (phone_id, name, email, password_hash, whatsapp, preferences, metadata)
-            VALUES ($1, $2, $3, $4, $5, $6, $7)
-            ON CONFLICT (phone_id) DO UPDATE SET
+            INSERT INTO customers (phone_id, company_id, name, email, password_hash, whatsapp, preferences, metadata)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+            ON CONFLICT (phone_id, company_id) DO UPDATE SET
                 name = EXCLUDED.name,
                 email = EXCLUDED.email,
                 password_hash = COALESCE(EXCLUDED.password_hash, customers.password_hash),
@@ -588,9 +725,9 @@ class DatabaseService {
         `;
         try {
             if (whatsapp) {
-                await this.assertPhoneAvailable(whatsapp, { excludeCustomerPhoneId: phone_id });
+                await this.assertPhoneAvailable(whatsapp, { excludeCustomerPhoneId: phone_id, companyId: resolvedCompanyId });
             }
-            const result = await this.pool.query(query, [phone_id, name, email, password_hash, whatsapp, JSON.stringify(preferences), JSON.stringify(metadata)]);
+            const result = await this.pool.query(query, [phone_id, resolvedCompanyId, name, email, password_hash, whatsapp, JSON.stringify(preferences), JSON.stringify(metadata)]);
             return result.rows[0];
         } catch (error) {
             console.error('Erro ao salvar cliente no DB:', error.message);
@@ -598,21 +735,23 @@ class DatabaseService {
         }
     }
 
-    async updateCustomerPreference(phoneId, style) {
+    async updateCustomerPreference(phoneId, style, companyId = null) {
+        const resolvedCompanyId = await this._resolveCompanyId(companyId);
+        if (!resolvedCompanyId) return;
         const query = `
             UPDATE customers 
             SET preferences = jsonb_set(COALESCE(preferences, '{}'::jsonb), '{preferred_styles}', 
                 COALESCE(preferences->'preferred_styles', '[]'::jsonb) || jsonb_build_array($2::text))
-            WHERE phone_id = $1
+            WHERE phone_id = $1 AND company_id = $3
         `;
         try {
-            await this.pool.query(query, [phoneId, style]);
+            await this.pool.query(query, [phoneId, style, resolvedCompanyId]);
         } catch (error) {
             console.error('Erro ao atualizar preferência do cliente:', error.message);
         }
     }
 
-    async saveFallbackLog({ phone_id, nome, message, intent_guess = null, nivel = 1, context = {} }) {
+    async saveFallbackLog({ phone_id, nome, message, intent_guess = null, nivel = 1, context = {}, company_id = null }) {
         try {
             const safeContext = {
                 etapa:              context.etapa || null,
@@ -624,9 +763,9 @@ class DatabaseService {
             };
 
             await this.pool.query(
-                `INSERT INTO fallback_logs (phone_id, nome, message, intent_guess, nivel, context)
-                 VALUES ($1, $2, $3, $4, $5, $6)`,
-                [phone_id, nome || 'Desconhecido', message, intent_guess, nivel, JSON.stringify(safeContext)]
+                `INSERT INTO fallback_logs (phone_id, company_id, nome, message, intent_guess, nivel, context)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+                [phone_id, await this._resolveCompanyId(company_id), nome || 'Desconhecido', message, intent_guess, nivel, JSON.stringify(safeContext)]
             );
         } catch (error) {
             // Silencioso — não deve interromper o fluxo do bot
@@ -634,16 +773,19 @@ class DatabaseService {
         }
     }
 
-    async getUserActiveAppointments(phoneId) {
+    async getUserActiveAppointments(phoneId, companyId = null) {
         try {
+            const resolvedCompanyId = await this._resolveCompanyId(companyId);
+            if (!resolvedCompanyId) return [];
             const query = `
                 SELECT * FROM appointments 
                 WHERE phone_id = $1 
+                  AND company_id = $2
                   AND status IN ('scheduled', 'confirmed') 
                   AND appointment_date >= CURRENT_DATE 
                 ORDER BY appointment_date ASC, appointment_time ASC
             `;
-            const result = await this.pool.query(query, [phoneId]);
+            const result = await this.pool.query(query, [phoneId, resolvedCompanyId]);
             return result.rows;
         } catch (error) {
             console.error('Erro ao obter agendamentos ativos do cliente:', error.message);
@@ -651,17 +793,20 @@ class DatabaseService {
         }
     }
 
-    async getProfessionalAppointmentsForDate(professionalId, date) {
+    async getProfessionalAppointmentsForDate(professionalId, date, companyId = null) {
         try {
+            const resolvedCompanyId = await this._resolveCompanyId(companyId);
+            if (!resolvedCompanyId) return [];
             const query = `
                 SELECT *
                 FROM appointments
                 WHERE professional_id = $1
                   AND appointment_date = $2
+                  AND company_id = $3
                   AND status IN ('scheduled', 'confirmed', 'waiting', 'calling', 'in_progress')
                 ORDER BY appointment_time ASC
             `;
-            const result = await this.pool.query(query, [professionalId, date]);
+            const result = await this.pool.query(query, [professionalId, date, resolvedCompanyId]);
             return result.rows;
         } catch (error) {
             console.error('Erro ao obter agenda do profissional por data:', error.message);
@@ -669,17 +814,20 @@ class DatabaseService {
         }
     }
 
-    async getProfessionalAppointmentsByDateRange(professionalId, startDate, endDate) {
+    async getProfessionalAppointmentsByDateRange(professionalId, startDate, endDate, companyId = null) {
         try {
+            const resolvedCompanyId = await this._resolveCompanyId(companyId);
+            if (!resolvedCompanyId) return [];
             const query = `
                 SELECT *
                 FROM appointments
                 WHERE professional_id = $1
                   AND appointment_date BETWEEN $2 AND $3
+                  AND company_id = $4
                   AND status IN ('scheduled', 'confirmed', 'waiting', 'calling', 'in_progress')
                 ORDER BY appointment_date ASC, appointment_time ASC
             `;
-            const result = await this.pool.query(query, [professionalId, startDate, endDate]);
+            const result = await this.pool.query(query, [professionalId, startDate, endDate, resolvedCompanyId]);
             return result.rows;
         } catch (error) {
             console.error('Erro ao obter agenda do profissional por período:', error.message);
@@ -687,21 +835,24 @@ class DatabaseService {
         }
     }
 
-    async getProfessionalUpcomingAppointments(professionalId, limit = 5) {
+    async getProfessionalUpcomingAppointments(professionalId, limit = 5, companyId = null) {
         try {
+            const resolvedCompanyId = await this._resolveCompanyId(companyId);
+            if (!resolvedCompanyId) return [];
             const query = `
                 SELECT *
                 FROM appointments
                 WHERE professional_id = $1
+                  AND company_id = $2
                   AND status IN ('scheduled', 'confirmed', 'waiting', 'calling', 'in_progress')
                   AND (
                     appointment_date > CURRENT_DATE OR
                     (appointment_date = CURRENT_DATE AND appointment_time >= CURRENT_TIME)
                   )
                 ORDER BY appointment_date ASC, appointment_time ASC
-                LIMIT $2
+                LIMIT $3
             `;
-            const result = await this.pool.query(query, [professionalId, limit]);
+            const result = await this.pool.query(query, [professionalId, resolvedCompanyId, limit]);
             return result.rows;
         } catch (error) {
             console.error('Erro ao obter próximos agendamentos do profissional:', error.message);
@@ -709,8 +860,10 @@ class DatabaseService {
         }
     }
 
-    async getLastCompletedAppointmentByPhone(phoneId) {
+    async getLastCompletedAppointmentByPhone(phoneId, companyId = null) {
         try {
+            const resolvedCompanyId = await this._resolveCompanyId(companyId);
+            if (!resolvedCompanyId) return null;
             const query = `
                 SELECT
                     a.id,
@@ -729,11 +882,12 @@ class DatabaseService {
                 LEFT JOIN services s ON s.id::text = a.service_id::text
                 LEFT JOIN professionals p ON p.id = a.professional_id
                 WHERE a.phone_id = $1
+                  AND a.company_id = $2
                   AND a.status = 'completed'
                 ORDER BY a.appointment_date DESC, a.appointment_time DESC, a.created_at DESC
                 LIMIT 1
             `;
-            const result = await this.pool.query(query, [phoneId]);
+            const result = await this.pool.query(query, [phoneId, resolvedCompanyId]);
             if (result.rowCount === 0) return null;
 
             const row = result.rows[0];
@@ -759,11 +913,13 @@ class DatabaseService {
         }
     }
 
-    async updateCustomerData(phoneId, data) {
+    async updateCustomerData(phoneId, data, companyId = null) {
+        const resolvedCompanyId = await this._resolveCompanyId(companyId);
+        if (!resolvedCompanyId) return null;
         const { name, email, password_hash, new_phone_id, whatsapp, late_cancellations, blocked_from_booking } = data;
         let query = 'UPDATE customers SET updated_at = CURRENT_TIMESTAMP';
-        const values = [phoneId];
-        let count = 2;
+        const values = [phoneId, resolvedCompanyId];
+        let count = 3;
 
         if (name) {
             query += `, name = $${count++}`;
@@ -800,7 +956,7 @@ class DatabaseService {
             values.push(new_phone_id);
         }
 
-        query += ' WHERE phone_id = $1 RETURNING *';
+        query += ' WHERE phone_id = $1 AND company_id = $2 RETURNING *';
 
         try {
             const result = await this.pool.query(query, values);
@@ -811,17 +967,20 @@ class DatabaseService {
         }
     }
 
-    async cancelAppointment(appointmentId, cancelledBy = 'sistema') {
+    async cancelAppointment(appointmentId, cancelledBy = 'sistema', companyId = null) {
         try {
+            const resolvedCompanyId = await this._resolveCompanyId(companyId);
+            if (!resolvedCompanyId) return null;
             const query = `
                 UPDATE appointments 
                 SET status = 'cancelled', 
                     updated_at = CURRENT_TIMESTAMP,
                     notes = jsonb_set(notes, '{cancelled_by}', $2::jsonb)
                 WHERE id = $1 
+                  AND company_id = $3
                 RETURNING *
             `;
-            const result = await this.pool.query(query, [appointmentId, JSON.stringify(cancelledBy)]);
+            const result = await this.pool.query(query, [appointmentId, JSON.stringify(cancelledBy), resolvedCompanyId]);
             return result.rows[0];
         } catch (error) {
             console.error('Erro ao cancelar agendamento:', error.message);

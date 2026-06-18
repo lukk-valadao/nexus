@@ -1,4 +1,5 @@
 const crypto = require('node:crypto');
+const { buildSettingsService } = require('./settingsService');
 
 const EMPTY_FINANCIAL_SUMMARY = {
   total_gross_amount: 0,
@@ -144,17 +145,19 @@ const pickFirstValue = (...values) => {
   return '';
 };
 
-const resolveBusinessInfo = async (db) => {
-  const result = await db.query(
-    `SELECT key, value
-       FROM settings
-      WHERE category = 'company'
-        AND key IN ('empresa', 'principal')
-      ORDER BY CASE WHEN key = 'empresa' THEN 0 ELSE 1 END, key ASC`
-  );
+const resolveBusinessInfo = async (db, options = {}) => {
+  const settingsService = options.settingsService || buildSettingsService(db);
+  const settings = await settingsService.loadAll({
+    companyId: options.companyId || null,
+    allowGlobalFallback: options.allowGlobalFallback !== false,
+  });
+  const candidates = [
+    settings.configs?.company?.empresa,
+    settings.configs?.company?.principal,
+  ];
 
-  for (const row of result.rows || []) {
-    const value = row.value || {};
+  for (const value of candidates) {
+    if (!value || typeof value !== 'object') continue;
     const name = pickFirstValue(value?.nome, value?.name, value?.razao_social);
     const phone = pickFirstValue(value?.telefone_atendimento, value?.phone, value?.telefone);
     const address = pickFirstValue(value?.endereco_completo, value?.address, value?.endereco);
@@ -181,13 +184,20 @@ const resolveBusinessInfo = async (db) => {
   };
 };
 
-const resolveBusinessName = async (db) => {
-  const business = await resolveBusinessInfo(db);
+const resolveBusinessName = async (db, options = {}) => {
+  const business = await resolveBusinessInfo(db, options);
   return business.name;
 };
 
-const buildAppointmentReceipt = async (db, appointmentId) => {
-  const appointmentResult = await db.query(APPOINTMENT_RECEIPT_SELECT, [appointmentId]);
+const buildAppointmentReceipt = async (db, appointmentId, options = {}) => {
+  const params = [appointmentId];
+  let appointmentQuery = APPOINTMENT_RECEIPT_SELECT;
+  if (options.companyId) {
+    appointmentQuery = `${APPOINTMENT_RECEIPT_SELECT.trim().replace(/;$/, '')} AND a.company_id = $2`;
+    params.push(options.companyId);
+  }
+
+  const appointmentResult = await db.query(appointmentQuery, params);
   if (appointmentResult.rowCount === 0) {
     const error = new Error('Appointment not found');
     error.code = 'APPOINTMENT_NOT_FOUND';
@@ -201,7 +211,7 @@ const buildAppointmentReceipt = async (db, appointmentId) => {
     throw error;
   }
 
-  const business = await resolveBusinessInfo(db);
+  const business = await resolveBusinessInfo(db, options);
   const financialItems = normalizeFinancialItems(appointment.appointment_financial_items);
   const fallbackItems = normalizeAppointmentFallbackItems(appointment);
   const items = financialItems.length > 0 ? financialItems : fallbackItems;

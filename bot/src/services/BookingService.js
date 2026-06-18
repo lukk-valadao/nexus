@@ -19,7 +19,7 @@ class BookingService {
 
   async canUserCreateBooking(phoneId) {
     const maxActiveBookings = this.getBookingRules().max_active_bookings_per_phone || 7;
-    const activeBookings = await db.countActiveAppointmentsByPhone(phoneId);
+    const activeBookings = await db.countActiveAppointmentsByPhone(phoneId, await this._resolveCompanyId());
     return {
       allowed: activeBookings < maxActiveBookings,
       activeBookings,
@@ -31,7 +31,7 @@ class BookingService {
     const bookingForName = bookingFor?.name ? String(bookingFor.name).trim() : null;
     const baseCustomerName = estado.nome;
     const customerName = bookingForName || baseCustomerName;
-    const companyId = this._resolveCompanyId();
+    const companyId = await this._resolveCompanyId();
 
     const notes = {
       fluxo: 'agendamento',

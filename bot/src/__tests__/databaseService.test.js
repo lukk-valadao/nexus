@@ -1,6 +1,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
+process.env.BOT_DEFAULT_COMPANY_ID = process.env.BOT_DEFAULT_COMPANY_ID || 'company-test';
+
 const db = require('../services/DatabaseService');
 
 test('getLastCompletedAppointmentByPhone returns normalized last completed appointment', async () => {
@@ -8,6 +10,7 @@ test('getLastCompletedAppointmentByPhone returns normalized last completed appoi
   db.pool.query = async (text, params) => {
     assert.match(text, /FROM appointments a/);
     assert.equal(params[0], '5511999990000@c.us');
+    assert.equal(params[1], process.env.BOT_DEFAULT_COMPANY_ID);
     return {
       rowCount: 1,
       rows: [{
@@ -61,6 +64,7 @@ test('findPhoneOwner returns professional when number is already linked', async 
       [...params[0]].sort(),
       ['4195662156', '41995662156', '554195662156', '5541995662156'].sort()
     );
+    assert.equal(params[2], process.env.BOT_DEFAULT_COMPANY_ID);
     if (callCount === 1) {
       return {
         rowCount: 1,

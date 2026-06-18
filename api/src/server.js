@@ -16,6 +16,13 @@ const jwt = require('jsonwebtoken');
 const { observability } = require('../../packages/shadowsec');
 const { validateBody, validateParams } = require('./middleware/validationMiddleware');
 const {
+    createTenantAuthMiddleware,
+    requireInternalScope,
+    requireTenantContext,
+    buildTenantClause,
+    buildDashboardTokenPayload,
+} = require('./middleware/tenantContext');
+const {
     authLoginSchema,
     internalNotifySchema,
     appointmentStatusSchema,
@@ -54,6 +61,7 @@ const { ProfessionalAppointmentNotificationService } = require('./services/Profe
 const { createGetAppointmentReceiptHandler } = require('./controllers/appointmentReceiptController');
 const { createGetDailyReportHandler, createGetDailyReportPdfHandler, createSendDailyReportHandler } = require('./controllers/dailyReportController');
 const { createDailyReportAutomationScheduler } = require('./services/dailyReportAutomationService');
+const { buildSettingsService, logSettingsFallback } = require('./services/settingsService');
 
 const JWT_SECRET = process.env.JWT_SECRET;
 if (!JWT_SECRET) {
@@ -139,9 +147,24 @@ const pool = new Pool({
     port: process.env.DB_PORT || 5432,
 });
 app.locals.pool = pool;
+const migrationsTableName = process.env.MIGRATIONS_TABLE || 'nexus_schema_migrations';
 const securityEventStore = observability.createPostgresEventStore(pool);
 const professionalAppointmentNotificationService = new ProfessionalAppointmentNotificationService({ pool });
 const dailyReportAutomationScheduler = createDailyReportAutomationScheduler({ pool });
+const settingsService = buildSettingsService(pool, {
+    logger: (metadata) => {
+        if (metadata?.companyId) {
+            console.log('[SETTINGS] Saved tenant-scoped setting', metadata);
+        }
+    },
+    fallbackLogger: (payload) => {
+        logSettingsFallback({
+            logger: console.warn,
+            route: 'api',
+            source: 'settings_service',
+        }, payload);
+    },
+});
 
 function setNoStoreHeaders(res) {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
@@ -612,6 +635,43 @@ async function ensureLegacyTables() {
   }
 }
 
+async function hasFormalMigrationsTable() {
+    const result = await pool.query(
+        `SELECT 1
+           FROM information_schema.tables
+          WHERE table_schema = 'public'
+            AND table_name = $1
+          LIMIT 1`,
+        [migrationsTableName]
+    );
+
+    return result.rowCount > 0;
+}
+
+async function initializeDatabaseSchema() {
+    const hasMigrations = await hasFormalMigrationsTable();
+
+    if (hasMigrations) {
+        console.log(`[DB] Formal migrations detected in public.${migrationsTableName}. Skipping legacy runtime DDL bootstrap.`);
+        return;
+    }
+
+    const allowRuntimeFallback = process.env.ALLOW_RUNTIME_DDL_FALLBACK !== 'false';
+    if (!allowRuntimeFallback) {
+        throw new Error(
+            `Formal migrations table public.${migrationsTableName} not found. Run migrations first or temporarily set ALLOW_RUNTIME_DDL_FALLBACK=true.`
+        );
+    }
+
+    console.warn(
+        `[DB] Formal migrations table public.${migrationsTableName} not found. Running deprecated runtime DDL fallback via ensureLegacyTables().`
+    );
+    await ensureLegacyTables();
+    console.warn(
+        `[DB] Runtime DDL fallback completed. Mark the baseline migration and disable ALLOW_RUNTIME_DDL_FALLBACK when the environment is aligned.`
+    );
+}
+
 async function getComposeContainer(serviceName) {
     const projectName = process.env.PROJECT_NAME;
     const containers = await docker.listContainers({ all: true });
@@ -774,6 +834,16 @@ async function recordSecurityEvent(req, eventInput) {
                 path: req.originalUrl || req.path,
                 ip: req.ip,
                 userAgent: req.get('user-agent'),
+                companyId: req.tenant?.companyId || null,
+                company_id: req.tenant?.companyId || null,
+                externalCompanyId: req.tenant?.externalCompanyId || null,
+                tenantSource: req.tenant?.source || null,
+                isInternal: req.auth?.isInternal || false,
+                internalScopes: req.auth?.scopes || [],
+                authSource: req.auth?.source || null,
+                userId: req.user?.id || null,
+                user_id: req.user?.id || null,
+                requestId: req.headers?.['x-request-id'] || req.id || null,
                 ...eventInput.metadata,
             },
         });
@@ -794,6 +864,67 @@ async function recordSecurityEvent(req, eventInput) {
 function trackSecurityEvent(req, eventInput) {
     recordSecurityEvent(req, eventInput).catch((err) => {
         console.error('[SHADOWSEC] Failed to track security event:', err.message);
+    });
+}
+
+function buildSettingsRouteLogger(req, source) {
+    return (payload) => {
+        logSettingsFallback({
+            logger: console.warn,
+            route: req.originalUrl || req.path,
+            source,
+        }, payload);
+    };
+}
+
+async function getTenantSettings(req, options = {}) {
+    const companyId = requireTenantCompanyId(req, options.res, options);
+    if (!companyId) return null;
+
+    return settingsService.loadAll({
+        companyId,
+        allowGlobalFallback: options.allowGlobalFallback !== false,
+    });
+}
+
+async function invalidateBotSettingsCache(companyId) {
+    const internalPort = Number(process.env.BOT_INTERNAL_PORT || 3010);
+    const apiKey = process.env.ADMIN_API_KEY;
+    if (!apiKey) return;
+
+    try {
+        const response = await fetch(`http://bot:${internalPort}/internal/settings/cache/invalidate`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'x-api-key': apiKey,
+            },
+            body: JSON.stringify({ companyId }),
+        });
+
+        if (!response.ok) {
+            console.warn('[SETTINGS CACHE] Bot cache invalidation returned non-OK status', {
+                companyId,
+                status: response.status,
+            });
+        }
+    } catch (error) {
+        console.warn('[SETTINGS CACHE] Failed to notify bot cache invalidation', {
+            companyId,
+            error: error.message,
+        });
+    }
+}
+
+function requireTenantCompanyId(req, res, options = {}) {
+    return requireTenantContext(req, res, options);
+}
+
+function buildQualifiedTenantClause(companyId, qualifiedColumn, options = {}) {
+    return buildTenantClause(companyId, {
+        startIndex: options.startIndex || 1,
+        qualifiedColumn,
+        includeLegacyGlobal: options.includeLegacyGlobal === true,
     });
 }
 
@@ -819,54 +950,12 @@ function broadcastNewAppointmentEvent(appointment) {
 }
 
 // === MIDDLEWARE DE SEGURANÇA ===
-const authMiddleware = (req, res, next) => {
-    if (req.path === '/health') return next();
-
-    // 1. Chave de API (Para integrações internas e scripts controlados)
-    const apiKey = req.headers['x-api-key'] || req.query.api_key;
-    const validApiKeys = [process.env.ADMIN_API_KEY].filter(Boolean);
-
-    if (apiKey && validApiKeys.includes(apiKey)) {
-        return next();
-    }
-
-    // 2. Autenticação por Token JWT (Para Usuários do Dashboard)
-    const authHeader = req.headers['authorization'];
-    const bearerToken = authHeader && authHeader.startsWith('Bearer ') ? authHeader.split(' ')[1] : null;
-    const token = bearerToken || req.query.token || null;
-
-    if (token) {
-        try {
-            const decoded = jwt.verify(token, JWT_SECRET);
-            req.user = decoded; 
-            return next();
-        } catch (err) {
-            const isExpired = err.name === 'TokenExpiredError';
-            trackSecurityEvent(req, {
-                type: isExpired ? 'JWT_EXPIRED' : 'JWT_FAILED',
-                severity: isExpired ? 'medium' : 'high',
-                metadata: {
-                    code: isExpired ? 'TOKEN_EXPIRED' : 'TOKEN_INVALID',
-                    reason: err.name,
-                    expiredAt: err.expiredAt,
-                },
-            });
-            return res.status(403).json({ error: 'Sessão inválida ou expirada. Faça login novamente.' });
-        }
-    }
-
-    // Fallback: Acesso Negado
-    console.warn(`[SECURITY] Acesso negado de IP: ${req.ip} para ${req.path}`);
-    trackSecurityEvent(req, {
-        type: 'ACCESS_DENIED',
-        severity: 'medium',
-        metadata: {
-            code: 'NO_TOKEN_OR_API_KEY',
-            reason: 'Missing API key or bearer token',
-        },
-    });
-    return res.status(401).json({ error: 'Acesso não autorizado. Chave de API ou Token ausentes.' });
-};
+const authMiddleware = createTenantAuthMiddleware({
+    jwtSecret: JWT_SECRET,
+    env: process.env,
+    publicPaths: ['/health'],
+    onSecurityEvent: trackSecurityEvent,
+});
 
 // === ROTAS PÚBLICAS (SEM AUTH) ===
 app.post('/api/auth/login', validateBody(authLoginSchema), async (req, res) => {
@@ -909,14 +998,42 @@ app.post('/api/auth/login', validateBody(authLoginSchema), async (req, res) => {
             return res.status(401).json({ error: 'Senha incorreta.' });
         }
 
-        // Gera o token com dados básicos
-        const token = jwt.sign(
-            { id: user.id, email: user.email, name: user.name, role: user.role },
-            JWT_SECRET,
-            { expiresIn: '8h' }
-        );
+        if (!user.company_id) {
+            await recordSecurityEvent(req, {
+                type: 'LOGIN_CONFLICT',
+                severity: 'high',
+                metadata: {
+                    code: 'USER_WITHOUT_COMPANY_ID',
+                    login,
+                    userId: user.id,
+                },
+            });
+            return res.status(409).json({
+                error: 'Usuário sem company_id. Vincule a empresa antes de concluir o login.',
+                code: 'USER_WITHOUT_COMPANY_ID',
+            });
+        }
 
-        res.json({ token, user: { id: user.id, name: user.name, email: user.email, role: user.role }, expiresIn: '8h' });
+        const tokenPayload = buildDashboardTokenPayload(user);
+        const token = jwt.sign(tokenPayload, JWT_SECRET, { expiresIn: '8h' });
+
+        res.json({
+            token,
+            user: {
+                id: user.id,
+                name: user.name,
+                email: user.email,
+                role: user.role,
+                company_id: user.company_id,
+            },
+            tenant: {
+                companyId: user.company_id,
+                source: 'jwt',
+                isInternal: false,
+                scopes: [],
+            },
+            expiresIn: '8h',
+        });
     } catch (err) {
         console.error(err);
         res.status(500).json({ error: 'Erro interno ao realizar login.' });
@@ -928,7 +1045,7 @@ app.use(authMiddleware);
 // === ROTAS PROTEGIDAS (COM AUTH) ===
 app.get('/api/auth/me', (req, res) => {
     // Retorna os dados do usuário extraídos do token pelo middleware
-    res.json(req.user);
+    res.json({ ...req.user, tenant: req.tenant });
 });
 
 // === ROTAS DE EVENTOS EM TEMPO REAL (SSE) ===
@@ -939,6 +1056,7 @@ app.get('/api/events/stream', (req, res) => {
 
 // Endpoint INTERNO para o Bot notificar o Dashboard
 app.post('/api/internal/notify', validateBody(internalNotifySchema), async (req, res) => {
+    if (!requireInternalScope(req, res, 'internal.notify')) return;
     const { type, data } = req.body;
     if (!type) return res.status(400).json({ error: 'Type is required' });
 
@@ -959,8 +1077,14 @@ app.post('/api/internal/notify', validateBody(internalNotifySchema), async (req,
 });
 
 app.post('/api/internal/professionals/authenticate', async (req, res) => {
+    if (!requireInternalScope(req, res, 'internal.professionals.authenticate')) return;
     const phone = typeof req.body?.phone === 'string' ? req.body.phone.trim() : '';
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
+    const companyId = requireTenantCompanyId(req, res, {
+        message: 'Tenant context is required to authenticate professionals.',
+        code: 'PROFESSIONAL_AUTH_TENANT_REQUIRED',
+    });
+    if (!companyId) return;
 
     if (!phone || !password) {
         return res.status(400).json({ error: 'phone_and_password_required' });
@@ -979,10 +1103,12 @@ app.post('/api/internal/professionals/authenticate', async (req, res) => {
                 p.role AS professional_role,
                 p.whatsapp_number,
                 p.phone,
+                p.company_id AS professional_company_id,
                 p.active AS professional_active,
                 u.id AS user_id,
                 u.name AS user_name,
                 u.role AS user_role,
+                u.company_id AS user_company_id,
                 u.password_hash,
                 u.active AS user_active
              FROM professionals p
@@ -990,10 +1116,12 @@ app.post('/api/internal/professionals/authenticate', async (req, res) => {
              WHERE p.active = true
                AND u.active = true
                AND u.role = 'professional'
+               AND p.company_id = $2
+               AND u.company_id = $2
                AND regexp_replace(COALESCE(NULLIF(p.whatsapp_number, ''), NULLIF(p.phone, ''), ''), '\\D', '', 'g') = ANY($1::text[])
              ORDER BY p.updated_at DESC NULLS LAST, p.created_at DESC NULLS LAST
              LIMIT 1`,
-            [candidates]
+            [candidates, companyId]
         );
 
         if (result.rowCount === 0) {
@@ -1018,6 +1146,7 @@ app.post('/api/internal/professionals/authenticate', async (req, res) => {
             user_name: professional.user_name,
             whatsapp_number: professional.whatsapp_number,
             phone: professional.phone,
+            company_id: professional.user_company_id || professional.professional_company_id || null,
         });
     } catch (err) {
         console.error('[API] Failed to authenticate professional via internal endpoint', err.message);
@@ -1026,9 +1155,15 @@ app.post('/api/internal/professionals/authenticate', async (req, res) => {
 });
 
 app.get('/api/internal/professionals/:professionalId/finance-summary', async (req, res) => {
+    if (!requireInternalScope(req, res, 'internal.professionals.finance.read')) return;
     const professionalId = typeof req.params?.professionalId === 'string' ? req.params.professionalId.trim() : '';
     const startDate = typeof req.query?.startDate === 'string' ? req.query.startDate.trim() : '';
     const endDate = typeof req.query?.endDate === 'string' ? req.query.endDate.trim() : '';
+    const companyId = requireTenantCompanyId(req, res, {
+        message: 'Tenant context is required for finance summary.',
+        code: 'FINANCE_SUMMARY_TENANT_REQUIRED',
+    });
+    if (!companyId) return;
 
     if (!professionalId || !startDate || !endDate) {
         return res.status(400).json({ error: 'professional_id_and_period_required' });
@@ -1039,12 +1174,14 @@ app.get('/api/internal/professionals/:professionalId/finance-summary', async (re
             professionalId,
             startDate,
             endDate,
+            companyId,
         });
 
         return res.json({
             professional_id: professionalId,
             start_date: startDate,
             end_date: endDate,
+            company_id: companyId,
             ...finance,
         });
     } catch (err) {
@@ -1056,7 +1193,9 @@ app.get('/api/internal/professionals/:professionalId/finance-summary', async (re
 // === SHADOWSEC SECURITY OBSERVABILITY ===
 async function getSecurityEvents(req, res) {
     try {
-        const events = await securityEventStore.list({ limit: req.query.limit });
+        const companyId = requireTenantCompanyId(req, res);
+        if (!companyId) return;
+        const events = await securityEventStore.list({ limit: req.query.limit, companyId });
         res.json(events);
     } catch (err) {
         console.error('[SHADOWSEC] Failed to fetch events:', err.message);
@@ -1066,7 +1205,9 @@ async function getSecurityEvents(req, res) {
 
 async function getSecuritySummary(req, res) {
     try {
-        const summary = await securityEventStore.summary();
+        const companyId = requireTenantCompanyId(req, res);
+        if (!companyId) return;
+        const summary = await securityEventStore.summary({ companyId });
         res.json(summary);
     } catch (err) {
         console.error('[SHADOWSEC] Failed to fetch summary:', err.message);
@@ -1127,13 +1268,18 @@ app.get(['/api/security/health', '/api/shadowsec/health'], getSecurityHealth);
 // === ROUTES FOR LEADS (COM FILTROS E PAGINAÇÃO) ===
 app.get('/api/leads', async (req, res) => {
     try {
+        const companyId = requireTenantCompanyId(req, res, {
+            message: 'Tenant context is required to list leads.',
+            code: 'LEADS_TENANT_REQUIRED',
+        });
+        if (!companyId) return;
         const { name, startDate, endDate } = req.query;
         const page = Math.max(1, parseInt(req.query.page) || 1);
         let limit = req.query.limit === 'all' ? 1000 : Math.min(100, Math.max(1, parseInt(req.query.limit) || 50));
         const offset = (page - 1) * limit;
 
-        let query = 'WHERE oculto = false';
-        const params = [];
+        let query = 'WHERE oculto = false AND company_id = $1';
+        const params = [companyId];
 
         if (name) {
             params.push(`%${name}%`);
@@ -1167,7 +1313,7 @@ app.get('/api/leads', async (req, res) => {
                     ) ORDER BY r.criado_em DESC
                 ) FILTER (WHERE r.id IS NOT NULL), '[]') as requests
             FROM leads l
-            LEFT JOIN requests r ON l.id = r.lead_id
+            LEFT JOIN requests r ON l.id = r.lead_id AND r.company_id = l.company_id
             ${query}
             GROUP BY l.id
             ORDER BY l.salvo_em DESC 
@@ -1193,7 +1339,13 @@ app.get('/api/leads', async (req, res) => {
 
 app.patch('/api/leads/:id/hide', async (req, res) => {
     try {
-        await pool.query('UPDATE leads SET oculto = true WHERE id = $1', [req.params.id]);
+        const companyId = requireTenantCompanyId(req, res, {
+            message: 'Tenant context is required to hide leads.',
+            code: 'LEAD_HIDE_TENANT_REQUIRED',
+        });
+        if (!companyId) return;
+
+        await pool.query('UPDATE leads SET oculto = true WHERE id = $1 AND company_id = $2', [req.params.id, companyId]);
         res.json({ success: true, message: 'Lead hidden' });
     } catch (err) {
         console.error(err);
@@ -1204,13 +1356,19 @@ app.patch('/api/leads/:id/hide', async (req, res) => {
 // === ROUTES FOR APPOINTMENTS ===
 app.get('/api/appointments', async (req, res) => {
     try {
+        const companyId = requireTenantCompanyId(req, res, {
+            message: 'Tenant context is required to list appointments.',
+            code: 'APPOINTMENTS_TENANT_REQUIRED',
+        });
+        if (!companyId) return;
+
         const { status, professional_id, startDate, endDate } = req.query;
         const page = Math.max(1, parseInt(req.query.page) || 1);
         const limit = Math.min(100, Math.max(1, parseInt(req.query.limit) || 50));
         const offset = (page - 1) * limit;
 
-        let query = 'WHERE 1=1';
-        const params = [];
+        let query = 'WHERE a.company_id = $1';
+        const params = [companyId];
 
         if (status) {
             params.push(status);
@@ -1259,7 +1417,13 @@ app.get('/api/appointments', async (req, res) => {
 
 app.get('/api/appointments/:id', async (req, res) => {
     try {
-        const appointment = await fetchAppointmentWithFinancials(pool, req.params.id);
+        const companyId = requireTenantCompanyId(req, res, {
+            message: 'Tenant context is required to read appointments.',
+            code: 'APPOINTMENT_TENANT_REQUIRED',
+        });
+        if (!companyId) return;
+
+        const appointment = await fetchAppointmentWithFinancials(pool, req.params.id, { companyId });
         if (!appointment) {
             return res.status(404).json({ error: 'Appointment not found' });
         }
@@ -1279,6 +1443,11 @@ app.post('/api/reports/daily/send', createSendDailyReportHandler());
 app.patch('/api/appointments/:id/status', validateBody(appointmentStatusSchema), async (req, res) => {
     const { id } = req.params;
     const { status } = req.body;
+    const companyId = requireTenantCompanyId(req, res, {
+        message: 'Tenant context is required to update appointment status.',
+        code: 'APPOINTMENT_STATUS_TENANT_REQUIRED',
+    });
+    if (!companyId) return;
 
     const VALID_STATUSES = ['scheduled', 'confirmed', 'cancelled', 'completed', 'no_show', 'waiting', 'calling', 'in_progress'];
     if (!VALID_STATUSES.includes(status)) {
@@ -1289,13 +1458,20 @@ app.patch('/api/appointments/:id/status', validateBody(appointmentStatusSchema),
         const client = await pool.connect();
         try {
             await client.query('BEGIN');
+            const appointmentRes = await client.query(
+                'SELECT 1 FROM appointments WHERE id = $1 AND company_id = $2 FOR UPDATE',
+                [id, companyId]
+            );
+            if (appointmentRes.rowCount === 0) {
+                await client.query('ROLLBACK');
+                return res.status(404).json({ error: 'Appointment not found' });
+            }
 
             // Exclui lançamentos financeiros de comissão se sair de completed (evita registros órfãos)
             await client.query('DELETE FROM appointment_financial_items WHERE appointment_id = $1', [id]);
 
             // Atualiza carimbos de tempo conforme o status operacional
             let query = 'UPDATE appointments SET status = $1, updated_at = CURRENT_TIMESTAMP';
-            const params = [status, id];
 
             if (status === 'waiting') {
                 query += `, arrived_at = CURRENT_TIMESTAMP`;
@@ -1305,9 +1481,9 @@ app.patch('/api/appointments/:id/status', validateBody(appointmentStatusSchema),
                 query += `, finished_at = CURRENT_TIMESTAMP`;
             }
 
-            query += ' WHERE id = $2 RETURNING *';
+            query += ' WHERE id = $2 AND company_id = $3 RETURNING *';
 
-            const result = await client.query(query, params);
+            const result = await client.query(query, [status, id, companyId]);
 
             if (result.rowCount === 0) {
                 await client.query('ROLLBACK');
@@ -1315,7 +1491,7 @@ app.patch('/api/appointments/:id/status', validateBody(appointmentStatusSchema),
             }
 
             await client.query('COMMIT');
-            const appointment = await fetchAppointmentWithFinancials(pool, id);
+            const appointment = await fetchAppointmentWithFinancials(pool, id, { companyId });
             return res.json(appointment);
         } catch (err) {
             await client.query('ROLLBACK');
@@ -1329,7 +1505,16 @@ app.patch('/api/appointments/:id/status', validateBody(appointmentStatusSchema),
     const client = await pool.connect();
     try {
         await client.query('BEGIN');
-        const { appointment, financials } = await completeAppointment(client, id);
+        const existsRes = await client.query(
+            'SELECT 1 FROM appointments WHERE id = $1 AND company_id = $2 FOR UPDATE',
+            [id, companyId]
+        );
+        if (existsRes.rowCount === 0) {
+            await client.query('ROLLBACK');
+            return res.status(404).json({ error: 'Appointment not found' });
+        }
+
+        const { appointment, financials } = await completeAppointment(client, id, companyId);
         await client.query('COMMIT');
 
         console.info('[FINANCE] Appointment completed', id, 'gross_total=', financials.total_gross_amount);
@@ -1348,6 +1533,11 @@ app.patch('/api/appointments/:id/status', validateBody(appointmentStatusSchema),
 
 app.patch('/api/appointments/:id', validateBody(appointmentRescheduleSchema), async (req, res) => {
     const { id } = req.params;
+    const companyId = requireTenantCompanyId(req, res, {
+        message: 'Tenant context is required to reschedule appointments.',
+        code: 'APPOINTMENT_RESCHEDULE_TENANT_REQUIRED',
+    });
+    if (!companyId) return;
     const {
         appointment_date,
         appointment_time,
@@ -1360,7 +1550,10 @@ app.patch('/api/appointments/:id', validateBody(appointmentRescheduleSchema), as
     try {
         await client.query('BEGIN');
 
-        const existingRes = await client.query('SELECT * FROM appointments WHERE id = $1 FOR UPDATE', [id]);
+        const existingRes = await client.query(
+            'SELECT * FROM appointments WHERE id = $1 AND company_id = $2 FOR UPDATE',
+            [id, companyId]
+        );
         if (existingRes.rowCount === 0) {
             await client.query('ROLLBACK');
             return res.status(404).json({ error: 'Appointment not found' });
@@ -1377,8 +1570,8 @@ app.patch('/api/appointments/:id', validateBody(appointmentRescheduleSchema), as
             }
 
             const professionalRes = await client.query(
-                'SELECT id, name FROM professionals WHERE id = $1 AND active = true',
-                [professional_id]
+                'SELECT id, name FROM professionals WHERE id = $1 AND active = true AND company_id = $2',
+                [professional_id, companyId]
             );
             if (professionalRes.rowCount === 0) {
                 await client.query('ROLLBACK');
@@ -1411,9 +1604,9 @@ app.patch('/api/appointments/:id', validateBody(appointmentRescheduleSchema), as
                  professional_id = $5,
                  professional_name = $6,
                  updated_at = CURRENT_TIMESTAMP
-             WHERE id = $7
+             WHERE id = $7 AND company_id = $8
              RETURNING *`,
-            [nextDate, nextTime, nextEndTime, nextDuration, nextProfessionalId, nextProfessionalName, id]
+            [nextDate, nextTime, nextEndTime, nextDuration, nextProfessionalId, nextProfessionalName, id, companyId]
         );
 
         await client.query('COMMIT');
@@ -1442,11 +1635,25 @@ app.patch('/api/appointments/:id', validateBody(appointmentRescheduleSchema), as
 
 app.post('/api/appointments/:id/items', validateBody(appointmentItemSchema), async (req, res) => {
     const { id } = req.params;
+    const companyId = requireTenantCompanyId(req, res, {
+        message: 'Tenant context is required to add appointment items.',
+        code: 'APPOINTMENT_ITEM_TENANT_REQUIRED',
+    });
+    if (!companyId) return;
     const client = await pool.connect();
 
     try {
         await client.query('BEGIN');
-        const updatedAppointment = await addAppointmentItem(client, id, req.body);
+        const appointmentRes = await client.query(
+            'SELECT 1 FROM appointments WHERE id = $1 AND company_id = $2 FOR UPDATE',
+            [id, companyId]
+        );
+        if (appointmentRes.rowCount === 0) {
+            await client.query('ROLLBACK');
+            return res.status(404).json({ error: 'Appointment not found' });
+        }
+
+        const updatedAppointment = await addAppointmentItem(client, id, req.body, companyId);
         await client.query('COMMIT');
         console.info('[FINANCE] Added financial item for appointment', id);
         return res.json(updatedAppointment);
@@ -1464,7 +1671,16 @@ app.post('/api/appointments/:id/items', validateBody(appointmentItemSchema), asy
 
 app.get('/api/finance/stats', async (req, res) => {
     try {
-        const stats = await getFinanceStats(pool, req.query);
+        const companyId = requireTenantCompanyId(req, res, {
+            message: 'Tenant context is required to fetch finance stats.',
+            code: 'FINANCE_STATS_TENANT_REQUIRED',
+        });
+        if (!companyId) return;
+
+        const stats = await getFinanceStats(pool, {
+            ...req.query,
+            companyId,
+        });
         res.json(stats);
     } catch (err) {
         console.error('[DATABASE ERROR]', err.message);
@@ -1475,7 +1691,16 @@ app.get('/api/finance/stats', async (req, res) => {
 // === ROUTES FOR USERS (AUTH) ===
 app.get('/api/users', async (req, res) => {
     try {
-        const result = await pool.query('SELECT id, name, email, role, active, company_id, professional_id, cargo, created_at FROM users ORDER BY name ASC');
+        const companyId = requireTenantCompanyId(req, res, {
+            message: 'Tenant context is required to list users.',
+            code: 'USERS_TENANT_REQUIRED',
+        });
+        if (!companyId) return;
+
+        const result = await pool.query(
+            'SELECT id, name, email, role, active, company_id, professional_id, cargo, created_at FROM users WHERE company_id = $1 ORDER BY name ASC',
+            [companyId]
+        );
         res.json(result.rows);
     } catch (err) {
         console.error(err);
@@ -1484,7 +1709,13 @@ app.get('/api/users', async (req, res) => {
 });
 
 app.post('/api/users', validateBody(userCreateSchema), async (req, res) => {
-    const { name, email, password, role, company_id, professional_id, cargo } = req.body;
+    const companyId = requireTenantCompanyId(req, res, {
+        message: 'Tenant context is required to create users.',
+        code: 'USER_CREATE_TENANT_REQUIRED',
+    });
+    if (!companyId) return;
+
+    const { name, email, password, role, professional_id, cargo } = req.body;
 
     const client = await pool.connect();
     try {
@@ -1494,23 +1725,17 @@ app.post('/api/users', validateBody(userCreateSchema), async (req, res) => {
         const password_hash = await bcrypt.hash(password, 10);
 
         let final_professional_id = professional_id || null;
-        let final_company_id = company_id || null;
+        let final_company_id = companyId;
 
         // Se não for profissional, não deve ter professional_id vinculado
         if (role !== 'professional') {
             final_professional_id = null;
         }
 
-        // Garantir que exista um company_id (unidade padrão)
-        if (!final_company_id) {
-            const companyRes = await client.query('SELECT id FROM companies LIMIT 1');
-            if (companyRes.rowCount > 0) final_company_id = companyRes.rows[0].id;
-        }
-
         // Se for profissional e tiver cargo, mas não tiver ID de profissional vinculado, cria um novo
         if (role === 'professional' && cargo && !final_professional_id) {
             const slug = name.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]/g, '_');
-            const checkProf = await client.query('SELECT id FROM professionals WHERE id = $1', [slug]);
+            const checkProf = await client.query('SELECT id FROM professionals WHERE id = $1 AND company_id = $2', [slug, final_company_id]);
             final_professional_id = checkProf.rowCount > 0 ? `${slug}_${Date.now()}` : slug;
 
             await client.query(
@@ -1544,6 +1769,14 @@ app.post('/api/users', validateBody(userCreateSchema), async (req, res) => {
 // Create appointment from frontend (supports professional_preference: 'any')
 app.post('/api/appointments', async (req, res) => {
     const payload = req.body || {};
+    if (req.auth?.isInternal && !requireInternalScope(req, res, 'appointments.write')) return;
+
+    const companyId = requireTenantCompanyId(req, res, {
+        message: 'Tenant context is required to create appointments.',
+        code: 'APPOINTMENT_CREATE_TENANT_REQUIRED',
+    });
+    if (!companyId) return;
+
     const client = await pool.connect();
     try {
         await client.query('BEGIN');
@@ -1552,7 +1785,7 @@ app.post('/api/appointments', async (req, res) => {
             phone_id, customer_name, customer_phone, customer_email,
             service_id, service_name, professional_id, professional_name,
             appointment_date, appointment_time, end_time, duration_min,
-            source = 'web', notes = {}, price, items, total_price, company_id, professional_preference
+            source = 'web', notes = {}, price, items, total_price, professional_preference
         } = payload;
 
         // Normalize optional fields
@@ -1563,7 +1796,7 @@ app.post('/api/appointments', async (req, res) => {
         // If preference set to any or professional_id is falsy, select next professional from queue
         if (!professional_id && professional_preference === 'any') {
             const { selectNextProfessional } = require('./services/queueService');
-            const chosen = await selectNextProfessional(client, company_id, appointment_date);
+            const chosen = await selectNextProfessional(client, companyId, appointment_date);
             if (chosen) {
                 professional_id = chosen.id;
                 professional_name = chosen.name;
@@ -1578,9 +1811,9 @@ app.post('/api/appointments', async (req, res) => {
                 phone_id, customer_name, customer_phone, customer_email,
                 service_id, service_name, professional_id, professional_name,
                 appointment_date, appointment_time, end_time, duration_min, source, notes,
-                price, items, total_price, origin, professional_preference, created_at, updated_at
-            ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP) RETURNING *`,
-            [phone_id, customer_name, customer_phone, customer_email, service_id, service_name, professional_id, professional_name, appointment_date, appointment_time, end_time, duration_min, source, JSON.stringify(notes || {}), price, JSON.stringify(items || []), total_price, orig, pref]
+                price, items, total_price, origin, professional_preference, company_id, created_at, updated_at
+            ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP) RETURNING *`,
+            [phone_id, customer_name, customer_phone, customer_email, service_id, service_name, professional_id, professional_name, appointment_date, appointment_time, end_time, duration_min, source, JSON.stringify(notes || {}), price, JSON.stringify(items || []), total_price, orig, pref, companyId]
         );
 
         await client.query('COMMIT');
@@ -1616,6 +1849,12 @@ function isValidDateParam(value) {
 // GET active/today's queue ordered chronologically
 app.get('/api/attendance-queue/today', async (req, res) => {
     try {
+        const companyId = requireTenantCompanyId(req, res, {
+            message: 'Tenant context is required to read the attendance queue.',
+            code: 'ATTENDANCE_QUEUE_TENANT_REQUIRED',
+        });
+        if (!companyId) return;
+
         const requestedDate = typeof req.query.date === 'string' ? req.query.date.trim() : '';
         if (requestedDate && !isValidDateParam(requestedDate)) {
             return res.status(400).json({ error: 'Invalid date format. Use YYYY-MM-DD.' });
@@ -1626,9 +1865,11 @@ app.get('/api/attendance-queue/today', async (req, res) => {
             `SELECT a.*, p.name as professional_name 
              FROM appointments a 
              LEFT JOIN professionals p ON a.professional_id = p.id
-             WHERE a.appointment_date = $1 AND a.status IN ('scheduled', 'confirmed', 'waiting', 'calling', 'in_progress')
+             WHERE a.company_id = $1
+               AND a.appointment_date = $2
+               AND a.status IN ('scheduled', 'confirmed', 'waiting', 'calling', 'in_progress')
              ORDER BY a.appointment_time ASC`,
-            [targetDate]
+            [companyId, targetDate]
         );
         res.json(result.rows);
     } catch (err) {
@@ -1640,12 +1881,18 @@ app.get('/api/attendance-queue/today', async (req, res) => {
 // POST walk-in customer into operational queue
 app.post('/api/attendance-queue/walk-in', async (req, res) => {
     const payload = req.body || {};
+    const companyId = requireTenantCompanyId(req, res, {
+        message: 'Tenant context is required to create a walk-in appointment.',
+        code: 'WALK_IN_TENANT_REQUIRED',
+    });
+    if (!companyId) return;
+
     const client = await pool.connect();
     try {
         await client.query('BEGIN');
 
         let {
-            customer_name, customer_phone, service_id, professional_id, notes = {}, company_id
+            customer_name, customer_phone, service_id, professional_id, notes = {}
         } = payload;
 
         if (!customer_name || typeof customer_name !== 'string' || !customer_name.trim()) {
@@ -1659,7 +1906,10 @@ app.post('/api/attendance-queue/walk-in', async (req, res) => {
             return res.status(400).json({ error: 'Invalid service_id. UUID expected' });
         }
 
-        const serviceRes = await client.query('SELECT name, price, duration_min FROM services WHERE id = $1', [service_id]);
+        const serviceRes = await client.query(
+            'SELECT name, price, duration_min FROM services WHERE id = $1 AND (company_id = $2 OR company_id IS NULL)',
+            [service_id, companyId]
+        );
         if (serviceRes.rowCount === 0) {
             return res.status(400).json({ error: 'Service not found' });
         }
@@ -1673,7 +1923,7 @@ app.post('/api/attendance-queue/walk-in', async (req, res) => {
             professional_id = null;
             const { selectNextProfessional } = require('./services/queueService');
             const todayStr = new Date().toLocaleDateString('en-CA');
-            const chosen = await selectNextProfessional(client, company_id, todayStr);
+            const chosen = await selectNextProfessional(client, companyId, todayStr);
             if (chosen) {
                 professional_id = chosen.id;
                 professional_name = chosen.name;
@@ -1684,7 +1934,10 @@ app.post('/api/attendance-queue/walk-in', async (req, res) => {
             if (typeof professional_id !== 'string') {
                 return res.status(400).json({ error: 'Invalid professional_id' });
             }
-            const profRes = await client.query('SELECT name FROM professionals WHERE id = $1', [professional_id]);
+            const profRes = await client.query(
+                'SELECT name FROM professionals WHERE id = $1 AND company_id = $2',
+                [professional_id, companyId]
+            );
             if (profRes.rowCount > 0) {
                 professional_name = profRes.rows[0].name;
             } else {
@@ -1706,13 +1959,13 @@ app.post('/api/attendance-queue/walk-in', async (req, res) => {
                 phone_id, customer_name, customer_phone, customer_email,
                 service_id, service_name, professional_id, professional_name,
                 appointment_date, appointment_time, end_time, duration_min, source, origin, notes,
-                price, items, total_price, status, arrived_at, professional_preference, created_at, updated_at
-            ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP) RETURNING *`,
+                price, items, total_price, status, arrived_at, professional_preference, company_id, created_at, updated_at
+            ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP) RETURNING *`,
             [
                 'walk_in_phone', customer_name.trim(), customer_phone || null, null,
                 String(service_id), service.name, professional_id, professional_name,
                 appointment_date, appointment_time, end_time, duration_min, 'walk_in', 'walk_in', JSON.stringify(notes || {}),
-                service.price || 0, JSON.stringify([]), service.price || 0, 'waiting', arrived_at, professional_preference
+                service.price || 0, JSON.stringify([]), service.price || 0, 'waiting', arrived_at, professional_preference, companyId
             ]
         );
 
@@ -1734,9 +1987,15 @@ app.post('/api/attendance-queue/walk-in', async (req, res) => {
 app.put('/api/users/:id', validateBody(userUpdateSchema), async (req, res) => {
     const { name, email, role, active, professional_id, cargo } = req.body;
     try {
+        const companyId = requireTenantCompanyId(req, res, {
+            message: 'Tenant context is required to update users.',
+            code: 'USER_UPDATE_TENANT_REQUIRED',
+        });
+        if (!companyId) return;
+
         const existingResult = await pool.query(
-            'SELECT id, name, email, role, active, professional_id, cargo FROM users WHERE id = $1',
-            [req.params.id]
+            'SELECT id, name, email, role, active, professional_id, cargo FROM users WHERE id = $1 AND company_id = $2',
+            [req.params.id, companyId]
         );
         if (existingResult.rowCount === 0) return res.status(404).json({ error: 'User not found' });
 
@@ -1745,7 +2004,7 @@ app.put('/api/users/:id', validateBody(userUpdateSchema), async (req, res) => {
         const nextProfessionalId = professional_id === undefined ? existingUser.professional_id : (professional_id || null);
 
         const result = await pool.query(
-            'UPDATE users SET name = $1, email = $2, role = $3, active = $4, professional_id = $5, cargo = $6, updated_at = CURRENT_TIMESTAMP WHERE id = $7 RETURNING id, name, email, role, active, cargo, professional_id',
+            'UPDATE users SET name = $1, email = $2, role = $3, active = $4, professional_id = $5, cargo = $6, updated_at = CURRENT_TIMESTAMP WHERE id = $7 AND company_id = $8 RETURNING id, name, email, role, active, cargo, professional_id',
             [
                 name ?? existingUser.name,
                 email === undefined ? existingUser.email : (email || null),
@@ -1753,19 +2012,21 @@ app.put('/api/users/:id', validateBody(userUpdateSchema), async (req, res) => {
                 nextActive,
                 nextProfessionalId,
                 cargo ?? existingUser.cargo,
-                req.params.id
+                req.params.id,
+                companyId,
             ]
         );
 
         // Sincroniza os dados principais com o profissional vinculado
         if (nextProfessionalId) {
             await pool.query(
-                'UPDATE professionals SET name = $1, role = $2, active = $3, updated_at = CURRENT_TIMESTAMP WHERE id = $4',
+                'UPDATE professionals SET name = $1, role = $2, active = $3, updated_at = CURRENT_TIMESTAMP WHERE id = $4 AND company_id = $5',
                 [
                     name ?? existingUser.name,
                     (cargo ?? existingUser.cargo) || 'barbeiro',
                     nextActive,
-                    nextProfessionalId
+                    nextProfessionalId,
+                    companyId,
                 ]
             );
         }
@@ -1783,8 +2044,17 @@ app.patch('/api/users/:id/password', validateBody(passwordUpdateSchema), async (
     const requester = req.user; // Definido pelo authMiddleware
 
     try {
+        const companyId = requireTenantCompanyId(req, res, {
+            message: 'Tenant context is required to update passwords.',
+            code: 'USER_PASSWORD_TENANT_REQUIRED',
+        });
+        if (!companyId) return;
+
         // 1. Busca dados do alvo para verificar a role
-        const targetResult = await pool.query('SELECT id, name, role FROM users WHERE id = $1', [targetUserId]);
+        const targetResult = await pool.query(
+            'SELECT id, name, role FROM users WHERE id = $1 AND company_id = $2',
+            [targetUserId, companyId]
+        );
         if (targetResult.rowCount === 0) return res.status(404).json({ error: 'Usuário alvo não encontrado.' });
         
         const targetUser = targetResult.rows[0];
@@ -1810,8 +2080,8 @@ app.patch('/api/users/:id/password', validateBody(passwordUpdateSchema), async (
         // 3. Executa a alteração
         const password_hash = await bcrypt.hash(password, 10);
         await pool.query(
-            'UPDATE users SET password_hash = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2',
-            [password_hash, targetUserId]
+            'UPDATE users SET password_hash = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2 AND company_id = $3',
+            [password_hash, targetUserId, companyId]
         );
 
         res.json({ success: true, message: 'Senha atualizada com sucesso!' });
@@ -1821,15 +2091,19 @@ app.patch('/api/users/:id/password', validateBody(passwordUpdateSchema), async (
     }
 });
 
-async function deleteOrSoftDeleteProfessional(clientOrPool, professionalId) {
-    const apptCheck = await clientOrPool.query('SELECT 1 FROM appointments WHERE professional_id = $1 LIMIT 1', [professionalId]);
-    const finCheck = await clientOrPool.query('SELECT 1 FROM appointment_financial_items WHERE professional_id = $1 LIMIT 1', [professionalId]);
+async function deleteOrSoftDeleteProfessional(clientOrPool, professionalId, companyId = null) {
+    const apptCheck = companyId
+        ? await clientOrPool.query('SELECT 1 FROM appointments WHERE professional_id = $1 AND company_id = $2 LIMIT 1', [professionalId, companyId])
+        : { rowCount: 0 };
+    const finCheck = companyId
+        ? await clientOrPool.query('SELECT 1 FROM appointment_financial_items WHERE professional_id = $1 AND company_id = $2 LIMIT 1', [professionalId, companyId])
+        : { rowCount: 0 };
     
     if (apptCheck.rowCount > 0 || finCheck.rowCount > 0) {
-        await clientOrPool.query('UPDATE professionals SET active = false, updated_at = CURRENT_TIMESTAMP WHERE id = $1', [professionalId]);
+        await clientOrPool.query('UPDATE professionals SET active = false, updated_at = CURRENT_TIMESTAMP WHERE id = $1 AND company_id = $2', [professionalId, companyId]);
         return { softDeleted: true };
     } else {
-        const result = await clientOrPool.query('DELETE FROM professionals WHERE id = $1', [professionalId]);
+        const result = await clientOrPool.query('DELETE FROM professionals WHERE id = $1 AND company_id = $2', [professionalId, companyId]);
         return { softDeleted: false, deletedCount: result.rowCount };
     }
 }
@@ -1837,8 +2111,17 @@ async function deleteOrSoftDeleteProfessional(clientOrPool, professionalId) {
 app.delete('/api/users/:id', async (req, res) => {
     const { id } = req.params;
     try {
+        const companyId = requireTenantCompanyId(req, res, {
+            message: 'Tenant context is required to delete users.',
+            code: 'USER_DELETE_TENANT_REQUIRED',
+        });
+        if (!companyId) return;
+
         // Verificar se o usuário existe e qual seu papel
-        const userRes = await pool.query('SELECT role, professional_id FROM users WHERE id = $1', [id]);
+        const userRes = await pool.query(
+            'SELECT role, professional_id FROM users WHERE id = $1 AND company_id = $2',
+            [id, companyId]
+        );
         if (userRes.rowCount === 0) return res.status(404).json({ error: 'User not found' });
         
         const userRole = userRes.rows[0].role;
@@ -1852,11 +2135,11 @@ app.delete('/api/users/:id', async (req, res) => {
             }
         }
 
-        await pool.query('DELETE FROM users WHERE id = $1', [id]);
+        await pool.query('DELETE FROM users WHERE id = $1 AND company_id = $2', [id, companyId]);
         
         // Excluir também a ficha do profissional órfão (ou inativar se tiver histórico)
         if (professionalId) {
-            await deleteOrSoftDeleteProfessional(pool, professionalId);
+            await deleteOrSoftDeleteProfessional(pool, professionalId, companyId);
         }
 
         res.json({ success: true });
@@ -1869,7 +2152,16 @@ app.delete('/api/users/:id', async (req, res) => {
 // === ROUTES FOR PROFESSIONALS ===
 app.get('/api/professionals', async (req, res) => {
     try {
-        const result = await pool.query('SELECT p.* FROM professionals p WHERE p.active = true ORDER BY p.name ASC');
+        const companyId = requireTenantCompanyId(req, res, {
+            message: 'Tenant context is required to list professionals.',
+            code: 'PROFESSIONALS_TENANT_REQUIRED',
+        });
+        if (!companyId) return;
+
+        const result = await pool.query(
+            'SELECT p.* FROM professionals p WHERE p.active = true AND p.company_id = $1 ORDER BY p.name ASC',
+            [companyId]
+        );
         res.json(result.rows);
     } catch (err) {
         console.error(err);
@@ -1879,7 +2171,12 @@ app.get('/api/professionals', async (req, res) => {
 
 app.get('/api/professionals/queue-status', async (req, res) => {
     try {
-        const companyId = req.query.company_id || null;
+        const companyId = requireTenantCompanyId(req, res, {
+            message: 'Tenant context is required to read queue status.',
+            code: 'QUEUE_STATUS_TENANT_REQUIRED',
+        });
+        if (!companyId) return;
+
         const targetDate = getSaoPauloToday();
         const { getQueueSnapshot } = require('./services/queueService');
         const snapshot = await getQueueSnapshot(pool, companyId, targetDate);
@@ -1893,12 +2190,18 @@ app.get('/api/professionals/queue-status', async (req, res) => {
 app.post('/api/professionals', validateBody(professionalSchema.required({ id: true })), async (req, res) => {
     const { id, name, role, specialties, active, working_hours, metadata, default_service_commission_percent, default_product_commission_percent } = req.body;
     try {
+        const companyId = requireTenantCompanyId(req, res, {
+            message: 'Tenant context is required to create professionals.',
+            code: 'PROFESSIONAL_CREATE_TENANT_REQUIRED',
+        });
+        if (!companyId) return;
+
         const contact = normalizeProfessionalContactInput(req.body);
         if (contact.whatsappNumber) {
             await assertPhoneAvailable(pool, contact.whatsappNumber, { excludeProfessionalId: id });
         }
         const result = await pool.query(
-            'INSERT INTO professionals (id, name, role, phone, whatsapp_number, notify_new_appointments, specialties, active, working_hours, default_service_commission_percent, default_product_commission_percent, metadata) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING *',
+            'INSERT INTO professionals (id, name, role, phone, whatsapp_number, notify_new_appointments, specialties, active, working_hours, default_service_commission_percent, default_product_commission_percent, metadata, company_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING *',
             [
                 id,
                 name,
@@ -1912,6 +2215,7 @@ app.post('/api/professionals', validateBody(professionalSchema.required({ id: tr
                 default_service_commission_percent,
                 default_product_commission_percent,
                 JSON.stringify(metadata || {}),
+                companyId,
             ]
         );
         res.status(201).json(result.rows[0]);
@@ -1924,12 +2228,18 @@ app.post('/api/professionals', validateBody(professionalSchema.required({ id: tr
 app.put('/api/professionals/:id', validateBody(professionalSchema.omit({ id: true })), async (req, res) => {
     const { name, role, specialties, active, working_hours, metadata, default_service_commission_percent, default_product_commission_percent } = req.body;
     try {
+        const companyId = requireTenantCompanyId(req, res, {
+            message: 'Tenant context is required to update professionals.',
+            code: 'PROFESSIONAL_UPDATE_TENANT_REQUIRED',
+        });
+        if (!companyId) return;
+
         const contact = normalizeProfessionalContactInput(req.body);
         if (contact.whatsappNumber) {
             await assertPhoneAvailable(pool, contact.whatsappNumber, { excludeProfessionalId: req.params.id });
         }
         const result = await pool.query(
-            'UPDATE professionals SET name = $1, role = $2, phone = $3, whatsapp_number = $4, notify_new_appointments = $5, specialties = $6, active = $7, working_hours = $8, default_service_commission_percent = $9, default_product_commission_percent = $10, metadata = $11, updated_at = CURRENT_TIMESTAMP WHERE id = $12 RETURNING *',
+            'UPDATE professionals SET name = $1, role = $2, phone = $3, whatsapp_number = $4, notify_new_appointments = $5, specialties = $6, active = $7, working_hours = $8, default_service_commission_percent = $9, default_product_commission_percent = $10, metadata = $11, updated_at = CURRENT_TIMESTAMP WHERE id = $12 AND company_id = $13 RETURNING *',
             [
                 name,
                 role,
@@ -1943,6 +2253,7 @@ app.put('/api/professionals/:id', validateBody(professionalSchema.omit({ id: tru
                 default_product_commission_percent,
                 JSON.stringify(metadata || {}),
                 req.params.id,
+                companyId,
             ]
         );
         if (result.rowCount === 0) return res.status(404).json({ error: 'Professional not found' });
@@ -1955,11 +2266,20 @@ app.put('/api/professionals/:id', validateBody(professionalSchema.omit({ id: tru
 
 app.delete('/api/professionals/:id', async (req, res) => {
     try {
-        const existCheck = await pool.query('SELECT 1 FROM professionals WHERE id = $1', [req.params.id]);
+        const companyId = requireTenantCompanyId(req, res, {
+            message: 'Tenant context is required to delete professionals.',
+            code: 'PROFESSIONAL_DELETE_TENANT_REQUIRED',
+        });
+        if (!companyId) return;
+
+        const existCheck = await pool.query(
+            'SELECT 1 FROM professionals WHERE id = $1 AND company_id = $2',
+            [req.params.id, companyId]
+        );
         if (existCheck.rowCount === 0) {
             return res.status(404).json({ error: 'Professional not found' });
         }
-        const result = await deleteOrSoftDeleteProfessional(pool, req.params.id);
+        const result = await deleteOrSoftDeleteProfessional(pool, req.params.id, companyId);
         res.json({ success: true, softDeleted: result.softDeleted });
     } catch (err) {
         console.error(err);
@@ -1970,11 +2290,17 @@ app.delete('/api/professionals/:id', async (req, res) => {
 // === ROUTES FOR SERVICES ===
 app.get('/api/services', async (req, res) => {
     try {
+        const companyId = requireTenantCompanyId(req, res, {
+            message: 'Tenant context is required to list services.',
+            code: 'SERVICES_TENANT_REQUIRED',
+        });
+        if (!companyId) return;
+
         const { activeOnly } = req.query;
-        let query = 'SELECT * FROM services';
-        if (activeOnly === 'true') query += ' WHERE active = true';
+        let query = 'SELECT * FROM services WHERE (company_id = $1 OR company_id IS NULL)';
+        if (activeOnly === 'true') query += ' AND active = true';
         query += ' ORDER BY category ASC, name ASC';
-        const result = await pool.query(query);
+        const result = await pool.query(query, [companyId]);
         res.json(result.rows);
     } catch (err) {
         console.error(err);
@@ -1985,9 +2311,15 @@ app.get('/api/services', async (req, res) => {
 app.post('/api/services', validateBody(serviceSchema), async (req, res) => {
     const { name, description, price, duration_min, category, active, metadata, commission_percent } = req.body;
     try {
+        const companyId = requireTenantCompanyId(req, res, {
+            message: 'Tenant context is required to create services.',
+            code: 'SERVICE_CREATE_TENANT_REQUIRED',
+        });
+        if (!companyId) return;
+
         const result = await pool.query(
-            'INSERT INTO services (name, description, price, duration_min, category, active, commission_percent, metadata) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *',
-            [name, description, price || 0, duration_min || 30, category || 'serviço', active !== false, commission_percent, JSON.stringify(metadata || {})]
+            'INSERT INTO services (name, description, price, duration_min, category, active, commission_percent, metadata, company_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING *',
+            [name, description, price || 0, duration_min || 30, category || 'serviço', active !== false, commission_percent, JSON.stringify(metadata || {}), companyId]
         );
         res.status(201).json(result.rows[0]);
     } catch (err) {
@@ -1999,9 +2331,15 @@ app.post('/api/services', validateBody(serviceSchema), async (req, res) => {
 app.put('/api/services/:id', validateBody(serviceSchema), async (req, res) => {
     const { name, description, price, duration_min, category, active, metadata, commission_percent } = req.body;
     try {
+        const companyId = requireTenantCompanyId(req, res, {
+            message: 'Tenant context is required to update services.',
+            code: 'SERVICE_UPDATE_TENANT_REQUIRED',
+        });
+        if (!companyId) return;
+
         const result = await pool.query(
-            'UPDATE services SET name = $1, description = $2, price = $3, duration_min = $4, category = $5, active = $6, commission_percent = $7, metadata = $8, updated_at = CURRENT_TIMESTAMP WHERE id = $9 RETURNING *',
-            [name, description, price, duration_min, category, active, commission_percent, JSON.stringify(metadata || {}), req.params.id]
+            'UPDATE services SET name = $1, description = $2, price = $3, duration_min = $4, category = $5, active = $6, commission_percent = $7, metadata = $8, updated_at = CURRENT_TIMESTAMP WHERE id = $9 AND (company_id = $10 OR company_id IS NULL) RETURNING *',
+            [name, description, price, duration_min, category, active, commission_percent, JSON.stringify(metadata || {}), req.params.id, companyId]
         );
         if (result.rowCount === 0) return res.status(404).json({ error: 'Service not found' });
         res.json(result.rows[0]);
@@ -2013,7 +2351,16 @@ app.put('/api/services/:id', validateBody(serviceSchema), async (req, res) => {
 
 app.delete('/api/services/:id', async (req, res) => {
     try {
-        const result = await pool.query('DELETE FROM services WHERE id = $1', [req.params.id]);
+        const companyId = requireTenantCompanyId(req, res, {
+            message: 'Tenant context is required to delete services.',
+            code: 'SERVICE_DELETE_TENANT_REQUIRED',
+        });
+        if (!companyId) return;
+
+        const result = await pool.query(
+            'DELETE FROM services WHERE id = $1 AND (company_id = $2 OR company_id IS NULL)',
+            [req.params.id, companyId]
+        );
         if (result.rowCount === 0) return res.status(404).json({ error: 'Service not found' });
         res.json({ success: true });
     } catch (err) {
@@ -2025,7 +2372,16 @@ app.delete('/api/services/:id', async (req, res) => {
 // === ROUTES FOR PRODUCTS ===
 app.get('/api/products', async (req, res) => {
     try {
-        const result = await pool.query('SELECT *, selling_price as price, stock_quantity as stock FROM products ORDER BY name ASC');
+        const companyId = requireTenantCompanyId(req, res, {
+            message: 'Tenant context is required to list products.',
+            code: 'PRODUCTS_TENANT_REQUIRED',
+        });
+        if (!companyId) return;
+
+        const result = await pool.query(
+            'SELECT *, selling_price as price, stock_quantity as stock FROM products WHERE (company_id = $1 OR company_id IS NULL) ORDER BY name ASC',
+            [companyId]
+        );
         res.json(result.rows);
     } catch (err) {
         console.error('[PRODUCTS ERROR] Failed to fetch products:', err);
@@ -2036,11 +2392,17 @@ app.get('/api/products', async (req, res) => {
 app.post('/api/products', validateBody(productSchema), async (req, res) => {
     const { name, description, selling_price, price, stock_quantity, stock, commission_percent, show_in_bot, active, metadata } = req.body;
     try {
+        const companyId = requireTenantCompanyId(req, res, {
+            message: 'Tenant context is required to create products.',
+            code: 'PRODUCT_CREATE_TENANT_REQUIRED',
+        });
+        if (!companyId) return;
+
         const finalPrice = selling_price !== undefined ? selling_price : (price || 0);
         const finalStock = stock_quantity !== undefined ? stock_quantity : (stock || 0);
         const result = await pool.query(
-            'INSERT INTO products (name, description, selling_price, stock_quantity, commission_percent, show_in_bot, active, metadata) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *, selling_price as price, stock_quantity as stock',
-            [name, description, finalPrice, finalStock, commission_percent, show_in_bot || false, active !== false, JSON.stringify(metadata || {})]
+            'INSERT INTO products (name, description, selling_price, stock_quantity, commission_percent, show_in_bot, active, metadata, company_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING *, selling_price as price, stock_quantity as stock',
+            [name, description, finalPrice, finalStock, commission_percent, show_in_bot || false, active !== false, JSON.stringify(metadata || {}), companyId]
         );
         res.status(201).json(result.rows[0]);
     } catch (err) {
@@ -2053,11 +2415,17 @@ app.put('/api/products/:id', validateBody(productSchema), async (req, res) => {
     const { id } = req.params;
     const { name, description, selling_price, price, stock_quantity, stock, commission_percent, show_in_bot, active, metadata } = req.body;
     try {
+        const companyId = requireTenantCompanyId(req, res, {
+            message: 'Tenant context is required to update products.',
+            code: 'PRODUCT_UPDATE_TENANT_REQUIRED',
+        });
+        if (!companyId) return;
+
         const finalPrice = selling_price !== undefined ? selling_price : price;
         const finalStock = stock_quantity !== undefined ? stock_quantity : stock;
         const result = await pool.query(
-            'UPDATE products SET name = $1, description = $2, selling_price = $3, stock_quantity = $4, commission_percent = $5, show_in_bot = $6, active = $7, metadata = $8, updated_at = CURRENT_TIMESTAMP WHERE id = $9 RETURNING *, selling_price as price, stock_quantity as stock',
-            [name, description, finalPrice, finalStock, commission_percent, show_in_bot, active, JSON.stringify(metadata || {}), id]
+            'UPDATE products SET name = $1, description = $2, selling_price = $3, stock_quantity = $4, commission_percent = $5, show_in_bot = $6, active = $7, metadata = $8, updated_at = CURRENT_TIMESTAMP WHERE id = $9 AND (company_id = $10 OR company_id IS NULL) RETURNING *, selling_price as price, stock_quantity as stock',
+            [name, description, finalPrice, finalStock, commission_percent, show_in_bot, active, JSON.stringify(metadata || {}), id, companyId]
         );
         if (result.rows.length === 0) return res.status(404).json({ error: 'Product not found.' });
         res.json(result.rows[0]);
@@ -2069,7 +2437,16 @@ app.put('/api/products/:id', validateBody(productSchema), async (req, res) => {
 
 app.delete('/api/products/:id', async (req, res) => {
     try {
-        const result = await pool.query('DELETE FROM products WHERE id = $1', [req.params.id]);
+        const companyId = requireTenantCompanyId(req, res, {
+            message: 'Tenant context is required to delete products.',
+            code: 'PRODUCT_DELETE_TENANT_REQUIRED',
+        });
+        if (!companyId) return;
+
+        const result = await pool.query(
+            'DELETE FROM products WHERE id = $1 AND (company_id = $2 OR company_id IS NULL)',
+            [req.params.id, companyId]
+        );
         if (result.rowCount === 0) return res.status(404).json({ error: 'Product not found' });
         res.json({ success: true });
     } catch (err) {
@@ -2080,7 +2457,13 @@ app.delete('/api/products/:id', async (req, res) => {
 
 app.delete('/api/leads/:id', async (req, res) => {
     try {
-        const result = await pool.query('DELETE FROM leads WHERE id = $1', [req.params.id]);
+        const companyId = requireTenantCompanyId(req, res, {
+            message: 'Tenant context is required to delete leads.',
+            code: 'LEAD_DELETE_TENANT_REQUIRED',
+        });
+        if (!companyId) return;
+
+        const result = await pool.query('DELETE FROM leads WHERE id = $1 AND company_id = $2', [req.params.id, companyId]);
         if (result.rowCount === 0) return res.status(404).json({ error: 'Lead not found' });
         res.json({ success: true });
     } catch (err) {
@@ -2093,10 +2476,16 @@ app.delete('/api/leads/:id', async (req, res) => {
 // === ROUTES FOR METRICS (COM PAGINAÇÃO) ===
 app.get('/api/metrics', async (req, res) => {
     try {
+        const companyId = requireTenantCompanyId(req, res, {
+            message: 'Tenant context is required to list metrics.',
+            code: 'METRICS_TENANT_REQUIRED',
+        });
+        if (!companyId) return;
+
         const days = Math.min(90, Math.max(1, parseInt(req.query.days) || 30));
         const result = await pool.query(
-            'SELECT * FROM metrics ORDER BY date DESC LIMIT $1',
-            [days]
+            'SELECT * FROM metrics WHERE company_id = $2 ORDER BY date DESC LIMIT $1',
+            [days, companyId]
         );
         res.json(result.rows);
     } catch (err) {
@@ -2108,17 +2497,17 @@ app.get('/api/metrics', async (req, res) => {
 // === ROUTES FOR SETTINGS ===
 app.get('/api/settings', async (req, res) => {
     try {
-        const result = await pool.query('SELECT category, key, value FROM settings');
-        const configs = {};
-        
-        result.rows.forEach(row => {
-            if (!configs[row.category]) {
-                configs[row.category] = {};
-            }
-            configs[row.category][row.key] = row.value;
+        const companyId = requireTenantCompanyId(req, res);
+        if (!companyId) return;
+
+        const tenantSettingsService = buildSettingsService(pool, {
+            fallbackLogger: buildSettingsRouteLogger(req, 'settings_read'),
         });
-        
-        res.json(configs);
+        const result = await tenantSettingsService.loadAll({
+            companyId,
+            allowGlobalFallback: true,
+        });
+        res.json(result.configs);
     } catch (err) {
         console.error(err);
         res.status(500).json({ error: 'Failed to fetch settings' });
@@ -2131,6 +2520,9 @@ app.put('/api/settings/:category/:key', validateParams(settingsParamsSchema), va
     let { value } = req.body;
 
     try {
+        const companyId = requireTenantCompanyId(req, res);
+        if (!companyId) return;
+
         // Suporte a upload de Logo customizada no Dashboard
         if (category === 'company' && (key === 'empresa' || key === 'principal') && value?.newLogoBase64) {
             const fileName = `logo_${Date.now()}.png`;
@@ -2147,14 +2539,13 @@ app.put('/api/settings/:category/:key', validateParams(settingsParamsSchema), va
             console.log(`[LOGO UPLOAD] Logo salva com sucesso: ${value.dash_logo_url}`);
         }
 
-        const query = `
-            INSERT INTO settings (category, key, value)
-            VALUES ($1, $2, $3)
-            ON CONFLICT (category, key) DO UPDATE SET
-                value = EXCLUDED.value,
-                updated_at = CURRENT_TIMESTAMP
-        `;
-        await pool.query(query, [category, key, JSON.stringify(value)]);
+        await settingsService.upsertSetting({
+            companyId,
+            category,
+            key,
+            value,
+        });
+        await invalidateBotSettingsCache(companyId);
         res.json({ success: true, message: 'Settings updated successfully', value });
     } catch (err) {
         console.error(err);
@@ -2166,8 +2557,19 @@ app.put('/api/settings/:category/:key', validateParams(settingsParamsSchema), va
 // Listar cortes
 app.get('/api/gallery/cortes', async (req, res) => {
     try {
-        const result = await pool.query("SELECT value FROM settings WHERE category='gallery' AND key='cortes'");
-        res.json(result.rows[0]?.value || []);
+        const companyId = requireTenantCompanyId(req, res);
+        if (!companyId) return;
+
+        const tenantSettingsService = buildSettingsService(pool, {
+            fallbackLogger: buildSettingsRouteLogger(req, 'gallery_read'),
+        });
+        const result = await tenantSettingsService.getSetting({
+            companyId,
+            category: 'gallery',
+            key: 'cortes',
+            allowGlobalFallback: true,
+        });
+        res.json(result.value || []);
     } catch (err) {
         console.error('Error fetching gallery:', err);
         res.status(500).json({ error: 'Failed to fetch gallery.' });
@@ -2179,6 +2581,9 @@ app.post('/api/gallery/cortes', validateBody(galleryCortesSchema), async (req, r
     const { cortes } = req.body; 
 
     try {
+        const companyId = requireTenantCompanyId(req, res);
+        if (!companyId) return;
+
         // Processa imagens base64 se houver
         const processedCortes = await Promise.all(cortes.map(async (corte) => {
             if (corte.newImageBase64) {
@@ -2198,10 +2603,13 @@ app.post('/api/gallery/cortes', validateBody(galleryCortesSchema), async (req, r
             return corte;
         }));
 
-        await pool.query(
-            "INSERT INTO settings (category, key, value) VALUES ('gallery', 'cortes', $1) ON CONFLICT (category, key) DO UPDATE SET value = $1",
-            [JSON.stringify(processedCortes)]
-        );
+        await settingsService.upsertSetting({
+            companyId,
+            category: 'gallery',
+            key: 'cortes',
+            value: processedCortes,
+        });
+        await invalidateBotSettingsCache(companyId);
         res.json({ success: true, cortes: processedCortes });
     } catch (err) {
         console.error('Error saving gallery:', err);
@@ -2446,9 +2854,14 @@ app.delete('/api/export-recipients/:id', async (req, res) => {
 // === PDF EXPORT & EMAIL (COM RATE LIMIT DEDICADO) ===
 app.post('/api/leads/export-pdf', exportLimiter, validateBody(leadExportSchema.omit({ recipients: true })), async (req, res) => {
     try {
+        const companyId = requireTenantCompanyId(req, res, {
+            message: 'Tenant context is required to export leads.',
+            code: 'LEAD_EXPORT_TENANT_REQUIRED',
+        });
+        if (!companyId) return;
         const { startDate, endDate, name } = req.body;
-        let query = 'WHERE oculto = false';
-        const params = [];
+        let query = 'WHERE oculto = false AND company_id = $1';
+        const params = [companyId];
 
         if (name) {
             params.push(`%${name}%`);
@@ -2514,9 +2927,14 @@ app.post('/api/leads/export-pdf', exportLimiter, validateBody(leadExportSchema.o
 // === CSV EXPORT ===
 app.post('/api/leads/export-csv', exportLimiter, validateBody(leadExportSchema.omit({ recipients: true })), async (req, res) => {
     try {
+        const companyId = requireTenantCompanyId(req, res, {
+            message: 'Tenant context is required to export leads.',
+            code: 'LEAD_EXPORT_TENANT_REQUIRED',
+        });
+        if (!companyId) return;
         const { startDate, endDate, name } = req.body;
-        let query = 'WHERE oculto = false';
-        const params = [];
+        let query = 'WHERE oculto = false AND company_id = $1';
+        const params = [companyId];
 
         if (name) {
             params.push(`%${name}%`);
@@ -2556,14 +2974,19 @@ app.post('/api/leads/export-csv', exportLimiter, validateBody(leadExportSchema.o
 // === EXPORT VIA EMAIL ===
 app.post('/api/leads/export-email', exportLimiter, validateBody(leadExportSchema.required({ recipients: true })), async (req, res) => {
     try {
+        const companyId = requireTenantCompanyId(req, res, {
+            message: 'Tenant context is required to export leads.',
+            code: 'LEAD_EXPORT_TENANT_REQUIRED',
+        });
+        if (!companyId) return;
         const { startDate, endDate, name, recipients } = req.body;
         if (!recipients || !Array.isArray(recipients) || recipients.length === 0) {
             return res.status(400).json({ error: 'At least one recipient is required' });
         }
 
         // 1. Buscar dados
-        let queryStr = 'WHERE oculto = false';
-        const params = [];
+        let queryStr = 'WHERE oculto = false AND company_id = $1';
+        const params = [companyId];
         if (name) {
             params.push(`%${name}%`);
             queryStr += ` AND nome ILIKE $${params.length}`;
@@ -2795,6 +3218,8 @@ app.delete('/api/db/tables/:table/rows/:pk_col/:pk_val', validateParams(dbRowPar
 // GET /api/intelligence/fallbacks — lista fallbacks para análise
 app.get('/api/intelligence/fallbacks', async (req, res) => {
     try {
+        const companyId = requireTenantCompanyId(req, res);
+        if (!companyId) return;
         const resolved = req.query.resolved === 'true' ? true : false;
         const limit = Math.min(parseInt(req.query.limit) || 50, 200);
         const offset = parseInt(req.query.offset) || 0;
@@ -2802,19 +3227,21 @@ app.get('/api/intelligence/fallbacks', async (req, res) => {
         const result = await pool.query(
             `SELECT id, phone_id, nome, message, intent_guess, nivel, context, resolved, created_at
              FROM fallback_logs
-             WHERE resolved = $1
+             WHERE resolved = $1 AND company_id = $2
              ORDER BY created_at DESC
-             LIMIT $2 OFFSET $3`,
-            [resolved, limit, offset]
+             LIMIT $3 OFFSET $4`,
+            [resolved, companyId, limit, offset]
         );
 
         const counts = await pool.query(
             `SELECT
                COUNT(*) FILTER (WHERE resolved = false) AS pending,
                COUNT(*) FILTER (WHERE resolved = true)  AS resolved_count,
-               (SELECT COUNT(*) FROM leads)             AS total_leads,
+               (SELECT COUNT(*) FROM leads WHERE company_id = $1) AS total_leads,
                COUNT(*)                                  AS total
-             FROM fallback_logs`
+             FROM fallback_logs
+             WHERE company_id = $1`,
+            [companyId]
         );
 
         res.json({
@@ -2831,6 +3258,8 @@ app.get('/api/intelligence/fallbacks', async (req, res) => {
 // POST /api/intelligence/analyze — agrupa + chama IA + salva sugestões
 app.post('/api/intelligence/analyze', validateBody(intelligenceAnalyzeSchema), async (req, res) => {
     try {
+        const companyId = requireTenantCompanyId(req, res);
+        if (!companyId) return;
         const { fallback_ids, custom_context } = req.body;
         if (!Array.isArray(fallback_ids) || fallback_ids.length === 0) {
             return res.status(400).json({ error: 'fallback_ids must be a non-empty array' });
@@ -2839,8 +3268,8 @@ app.post('/api/intelligence/analyze', validateBody(intelligenceAnalyzeSchema), a
         // 1. Busca as mensagens
         const placeholders = fallback_ids.map((_, i) => `$${i + 1}`).join(',');
         const fbResult = await pool.query(
-            `SELECT id, message, intent_guess, context FROM fallback_logs WHERE id IN (${placeholders})`,
-            fallback_ids
+            `SELECT id, message, intent_guess, context FROM fallback_logs WHERE id IN (${placeholders}) AND company_id = $${fallback_ids.length + 1}`,
+            [...fallback_ids, companyId]
         );
         const fallbacks = fbResult.rows;
 
@@ -2869,12 +3298,16 @@ app.post('/api/intelligence/analyze', validateBody(intelligenceAnalyzeSchema), a
         }
 
         // 3. Busca config da IA e Perfil de Negócio
-        const aiCfgData = await pool.query(
-            `SELECT category, key, value FROM settings WHERE (category='ai' AND key IN ('provider_config', 'business_prompt')) OR (category='company' AND key='empresa')`
-        );
-        const aiCfg = aiCfgData.rows.find(r => r.key === 'provider_config')?.value || {};
-        const businessPrompt = aiCfgData.rows.find(r => r.key === 'business_prompt')?.value || 'Atendimento automatizado.';
-        const empresa = aiCfgData.rows.find(r => r.key === 'empresa')?.value || {};
+        const intelligenceSettingsService = buildSettingsService(pool, {
+            fallbackLogger: buildSettingsRouteLogger(req, 'intelligence_analyze'),
+        });
+        const settingsData = await intelligenceSettingsService.loadAll({
+            companyId,
+            allowGlobalFallback: true,
+        });
+        const aiCfg = settingsData.configs?.ai?.provider_config || {};
+        const businessPrompt = settingsData.configs?.ai?.business_prompt || 'Atendimento automatizado.';
+        const empresa = settingsData.configs?.company?.empresa || {};
 
         const apiKey = aiCfg.apiKey;
         const apiUrl = aiCfg.apiUrl || 'https://openrouter.ai/api/v1/chat/completions';
@@ -2885,10 +3318,7 @@ app.post('/api/intelligence/analyze', validateBody(intelligenceAnalyzeSchema), a
         }
 
         // 4. Busca lista de intents existentes para dar contexto à IA
-        const intentsResult = await pool.query(
-            `SELECT key FROM settings WHERE category='intents'`
-        );
-        const existingIntents = intentsResult.rows.map(r => r.key).join(', ');
+        const existingIntents = Object.keys(settingsData.configs?.intents || {}).join(', ');
 
         // 5. Para cada grupo, chama a IA e salva sugestão
         const suggestions = [];
@@ -2950,8 +3380,8 @@ RESPOSTA OBRIGATÓRIA EM JSON VÁLIDO:
 
                 const insertResult = await pool.query(
                     `INSERT INTO ai_suggestions
-                       (fallback_ids, suggestion_type, target_intent, suggestion, payload, confidence)
-                     VALUES ($1, $2, $3, $4, $5, $6)
+                       (fallback_ids, suggestion_type, target_intent, suggestion, payload, confidence, company_id)
+                     VALUES ($1, $2, $3, $4, $5, $6, $7)
                      RETURNING *`,
                     [
                         groupIds,
@@ -2959,7 +3389,8 @@ RESPOSTA OBRIGATÓRIA EM JSON VÁLIDO:
                         parsed.target_intent || null,
                         parsed.suggestion || '',
                         JSON.stringify(parsed.payload || {}),
-                        parseFloat(parsed.confidence) || 0.0
+                        parseFloat(parsed.confidence) || 0.0,
+                        companyId,
                     ]
                 );
                 suggestions.push(insertResult.rows[0]);
@@ -2978,12 +3409,14 @@ RESPOSTA OBRIGATÓRIA EM JSON VÁLIDO:
 // POST /api/intelligence/apply/:id — aplica sugestão aprovada nos gatilhos
 app.post('/api/intelligence/apply/:id', async (req, res) => {
     try {
+        const companyId = requireTenantCompanyId(req, res);
+        if (!companyId) return;
         const { id } = req.params;
         if (!validateId(id)) return res.status(400).json({ error: 'Invalid ID' });
 
         // 1. Busca a sugestão
         const suggResult = await pool.query(
-            `SELECT * FROM ai_suggestions WHERE id = $1`, [id]
+            `SELECT * FROM ai_suggestions WHERE id = $1 AND company_id = $2`, [id, companyId]
         );
         if (suggResult.rows.length === 0) return res.status(404).json({ error: 'Suggestion not found' });
         const sugg = suggResult.rows[0];
@@ -2993,36 +3426,43 @@ app.post('/api/intelligence/apply/:id', async (req, res) => {
         // 2. Se for keyword, aplica no settings/intents
         let applied_count = 0;
         if (sugg.suggestion_type === 'keyword' && sugg.target_intent && sugg.payload?.gatilhos) {
-            const intentResult = await pool.query(
-                `SELECT value FROM settings WHERE category='intents' AND key=$1`,
-                [sugg.target_intent]
-            );
+            const companyId = requireTenantCompanyId(req, res);
+            if (!companyId) return;
 
-            if (intentResult.rows.length > 0) {
-                const intentData = intentResult.rows[0].value;
+            const intentResult = await settingsService.getSetting({
+                companyId,
+                category: 'intents',
+                key: sugg.target_intent,
+                allowGlobalFallback: true,
+            });
+
+            if (intentResult.found) {
+                const intentData = intentResult.value;
                 const existingGatilhos = intentData.gatilhos || [];
                 const newGatilhos = [...new Set([...existingGatilhos, ...sugg.payload.gatilhos])];
                 intentData.gatilhos = newGatilhos;
 
-                await pool.query(
-                    `UPDATE settings SET value = $1, updated_at = NOW()
-                     WHERE category='intents' AND key=$2`,
-                    [JSON.stringify(intentData), sugg.target_intent]
-                );
+                await settingsService.upsertSetting({
+                    companyId,
+                    category: 'intents',
+                    key: sugg.target_intent,
+                    value: intentData,
+                });
+                await invalidateBotSettingsCache(companyId);
                 applied_count = sugg.payload.gatilhos.length;
             }
         }
 
         // 3. Marca sugestão como aplicada
         await pool.query(
-            `UPDATE ai_suggestions SET approved = true, applied = true WHERE id = $1`, [id]
+            `UPDATE ai_suggestions SET approved = true, applied = true WHERE id = $1 AND company_id = $2`, [id, companyId]
         );
 
         // 4. Marca os fallbacks como resolvidos
         if (Array.isArray(sugg.fallback_ids) && sugg.fallback_ids.length > 0) {
             await pool.query(
-                `UPDATE fallback_logs SET resolved = true WHERE id = ANY($1)`,
-                [sugg.fallback_ids]
+                `UPDATE fallback_logs SET resolved = true WHERE id = ANY($1) AND company_id = $2`,
+                [sugg.fallback_ids, companyId]
             );
         }
 
@@ -3041,15 +3481,17 @@ app.post('/api/intelligence/apply/:id', async (req, res) => {
 // POST /api/intelligence/dismiss/:id — descarta sugestão sem aplicar
 app.post('/api/intelligence/dismiss/:id', async (req, res) => {
     try {
+        const companyId = requireTenantCompanyId(req, res);
+        if (!companyId) return;
         const { id } = req.params;
         if (!validateId(id)) return res.status(400).json({ error: 'Invalid ID' });
-        await pool.query(`UPDATE ai_suggestions SET applied = false, approved = false WHERE id = $1`, [id]);
+        await pool.query(`UPDATE ai_suggestions SET applied = false, approved = false WHERE id = $1 AND company_id = $2`, [id, companyId]);
         // marca fallbacks como resolved para tirar da fila (foram descartados)
-        const sugg = await pool.query(`SELECT fallback_ids FROM ai_suggestions WHERE id=$1`, [id]);
+        const sugg = await pool.query(`SELECT fallback_ids FROM ai_suggestions WHERE id=$1 AND company_id = $2`, [id, companyId]);
         if (sugg.rows[0]?.fallback_ids?.length) {
-            await pool.query(`UPDATE fallback_logs SET resolved=true WHERE id=ANY($1)`, [sugg.rows[0].fallback_ids]);
+            await pool.query(`UPDATE fallback_logs SET resolved=true WHERE id=ANY($1) AND company_id = $2`, [sugg.rows[0].fallback_ids, companyId]);
         }
-        await pool.query(`DELETE FROM ai_suggestions WHERE id=$1`, [id]);
+        await pool.query(`DELETE FROM ai_suggestions WHERE id=$1 AND company_id = $2`, [id, companyId]);
         res.json({ success: true });
     } catch (err) {
         res.status(500).json({ error: err.message });
@@ -3059,8 +3501,11 @@ app.post('/api/intelligence/dismiss/:id', async (req, res) => {
 // GET /api/intelligence/suggestions — lista sugestões pendentes
 app.get('/api/intelligence/suggestions', async (req, res) => {
     try {
+        const companyId = requireTenantCompanyId(req, res);
+        if (!companyId) return;
         const result = await pool.query(
-            `SELECT * FROM ai_suggestions WHERE applied = false ORDER BY confidence DESC, created_at DESC`
+            `SELECT * FROM ai_suggestions WHERE applied = false AND company_id = $1 ORDER BY confidence DESC, created_at DESC`,
+            [companyId]
         );
         res.json({ suggestions: result.rows });
     } catch (err) {
@@ -3083,7 +3528,7 @@ app.use((err, req, res, next) => {
     res.status(500).json({ error: 'Internal Server Error' });
 });
 
-ensureLegacyTables()
+initializeDatabaseSchema()
     .then(() => {
         app.listen(port, () => {
             console.log(`🚀 Whatabotz API running on http://localhost:${port}`);

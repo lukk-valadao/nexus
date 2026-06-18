@@ -107,7 +107,12 @@ async function sendProfessionalNotification(payload = {}) {
 }
 
 const internalServer = http.createServer((req, res) => {
-  if (req.method !== 'POST' || req.url !== '/internal/professional-notifications') {
+  const allowedInternalPaths = new Set([
+    '/internal/professional-notifications',
+    '/internal/settings/cache/invalidate',
+  ]);
+
+  if (req.method !== 'POST' || !allowedInternalPaths.has(req.url)) {
     res.writeHead(404, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ error: 'Not found' }));
     return;
@@ -132,6 +137,27 @@ const internalServer = http.createServer((req, res) => {
     let payload = {};
     try {
       payload = rawBody ? JSON.parse(rawBody) : {};
+
+      if (req.url === '/internal/settings/cache/invalidate') {
+        const companyId = payload?.companyId || null;
+        db.invalidateSettingsCache(companyId);
+        loader.clearCache(companyId);
+
+        const activeCompanyId = CONFIGS?.__tenant?.companyId || null;
+        if (!companyId || activeCompanyId === companyId) {
+          CONFIGS = await carregarConfigs();
+          if (messageHandler) {
+            messageHandler.configs = CONFIGS;
+            messageHandler.availabilityService.updateConfigs(CONFIGS);
+            messageHandler.bookingService.updateConfigs(CONFIGS);
+          }
+        }
+
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true, invalidated: true, companyId }));
+        return;
+      }
+
       const result = await sendProfessionalNotification(payload);
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ ok: true, success: true, ...result }));

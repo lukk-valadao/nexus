@@ -32,10 +32,11 @@ class CommandHandler {
 
     if (cleanText === '/pro' || cleanText === 'pro') {
       const db = ctx.services?.db || ctx.sessionManager?.dbService || require('../services/DatabaseService');
+      const companyId = ctx.configs?.__tenant?.companyId || ctx.configs?.company?.company_id || null;
       
       let professional = null;
       try {
-        professional = await db.getProfessionalByWhatsApp(ctx.message.from);
+        professional = await db.getProfessionalByWhatsApp(ctx.message.from, companyId);
       } catch (err) {
         console.error('[CommandHandler] Erro ao buscar profissional:', err.message);
       }
@@ -56,7 +57,8 @@ class CommandHandler {
         professional_name: professional.name,
         user_id: professional.user_id,
         user_name: professional.user_name,
-        lookup_phone: ctx.message.from
+        lookup_phone: ctx.message.from,
+        company_id: companyId,
       };
       
       session.fluxo_atual = 'professional';

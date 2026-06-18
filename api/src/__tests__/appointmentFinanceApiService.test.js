@@ -17,11 +17,12 @@ test('addAppointmentItem saves item in appointment_financial_items and ignores f
     async query(text, params) {
       queries.push({ text, params });
 
-      if (text.includes('SELECT id, service_id, service_name, price, items, total_price, professional_id FROM appointments')) {
+      if (text.includes('SELECT id, company_id, service_id, service_name, price, items, total_price, professional_id FROM appointments')) {
         return {
           rowCount: 1,
           rows: [{
             id: 'appt-001',
+            company_id: 'company-a',
             service_id: 'svc-001',
             service_name: 'Corte',
             price: 40,
@@ -102,7 +103,7 @@ test('addAppointmentItem saves item in appointment_financial_items and ignores f
     commission_amount: 9999,
     company_net_amount: 9999,
     commission_percent: 10,
-  });
+  }, 'company-a');
 
   assert.equal(insertedRows.length, 2);
   assert.equal(insertedRows[0][4], 'Corte');
@@ -125,11 +126,12 @@ test('completeAppointment recalculates and rebuilds appointment_financial_items'
 
   const client = {
     async query(text, params) {
-      if (text.includes('SELECT * FROM appointments WHERE id = $1 FOR UPDATE')) {
+      if (text.includes('SELECT * FROM appointments WHERE id = $1 AND company_id = $2 FOR UPDATE')) {
         return {
           rowCount: 1,
           rows: [{
             id: 'appt-002',
+            company_id: 'company-a',
             service_id: 'svc-001',
             service_name: 'Corte',
             price: 40,
@@ -192,7 +194,7 @@ test('completeAppointment recalculates and rebuilds appointment_financial_items'
     },
   };
 
-  const result = await completeAppointment(client, 'appt-002');
+  const result = await completeAppointment(client, 'appt-002', 'company-a');
 
   assert.deepEqual(deleted, ['appt-002']);
   assert.equal(inserted.length, 2);
@@ -218,7 +220,7 @@ test('fetchAppointmentWithFinancials returns financial_items and financial_summa
     },
   };
 
-  const result = await fetchAppointmentWithFinancials(db, 'appt-003');
+  const result = await fetchAppointmentWithFinancials(db, 'appt-003', { companyId: 'company-a' });
 
   assert.equal(result.financial_items.length, 1);
   assert.equal(result.appointment_financial_items.length, 1);
@@ -320,6 +322,23 @@ test('fetchAppointmentWithFinancials keeps legacy appointments available with em
   assert.deepEqual(result.appointment_financial_items, []);
 });
 
+test('fetchAppointmentWithFinancials applies tenant filter when companyId is provided', async () => {
+  const db = {
+    async query(text, params) {
+      assert.match(text, /a\.company_id = \$2/);
+      assert.deepEqual(params, ['appt-001', 'company-001']);
+      return {
+        rowCount: 1,
+        rows: [{ id: 'appt-001', company_id: 'company-001' }],
+      };
+    },
+  };
+
+  const result = await fetchAppointmentWithFinancials(db, 'appt-001', { companyId: 'company-001' });
+
+  assert.equal(result.company_id, 'company-001');
+});
+
 test('getProfessionalFinanceSnapshot returns completed-only summary and ranked services', async () => {
   const pool = {
     async query(text, params) {
@@ -375,4 +394,21 @@ test('getProfessionalFinanceSnapshot falls back to zeros when no appointments ex
   assert.equal(result.summary.total_atendimentos, 0);
   assert.equal(result.summary.valor_bruto, 0);
   assert.deepEqual(result.services, []);
+});
+
+test('getProfessionalFinanceSnapshot filters by company_id when provided', async () => {
+  const pool = {
+    async query(text, params) {
+      assert.match(text, /a\.company_id = \$4/);
+      assert.deepEqual(params, ['prof-001', '2026-06-01', '2026-06-07', 'company-001']);
+      return { rows: [] };
+    },
+  };
+
+  await getProfessionalFinanceSnapshot(pool, {
+    professionalId: 'prof-001',
+    startDate: '2026-06-01',
+    endDate: '2026-06-07',
+    companyId: 'company-001',
+  });
 });

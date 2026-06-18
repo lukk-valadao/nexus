@@ -661,7 +661,8 @@ class MessageHandler {
 
   async _openProfessionalArea(client, msg, estado) {
     const identity = await this._resolveIncomingPhone(msg);
-    const professional = await db.getProfessionalByWhatsApp(identity.normalizedPhone || identity.rawPhone || msg.from);
+    const companyId = this.configs?.__tenant?.companyId || this.configs?.company?.company_id || null;
+    const professional = await db.getProfessionalByWhatsApp(identity.normalizedPhone || identity.rawPhone || msg.from, companyId);
     if (!professional) {
       return this._send(client, msg.from, '❌ Este número não está vinculado a nenhum profissional ativo.');
     }
@@ -671,13 +672,14 @@ class MessageHandler {
       return this._handleProfessionalArea(client, msg.from, estado);
     }
 
-    estado.contexto.professional_candidate = {
-      professional_id: professional.id,
-      professional_name: professional.name,
-      user_id: professional.user_id,
-      user_name: professional.user_name,
-      lookup_phone: identity.normalizedPhone || identity.rawPhone || null,
-    };
+      estado.contexto.professional_candidate = {
+        professional_id: professional.id,
+        professional_name: professional.name,
+        user_id: professional.user_id,
+        user_name: professional.user_name,
+        lookup_phone: identity.normalizedPhone || identity.rawPhone || null,
+        company_id: companyId,
+      };
     // O /pro precisa assumir prioridade sobre qualquer fluxo anterior do cliente.
     estado.fluxo_atual = null;
     estado.aguardando_validacao = null;
@@ -1833,6 +1835,10 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
     const estado = await this.carregarEstado(msg.from);
     estado._userId = msg.from; // Armazena userId para uso interno (ex: _tryAI)
     const vars = this._getBaseVars(estado);
+    const currentCompanyId = this.configs?.__tenant?.companyId || this.configs?.company?.company_id || null;
+    if (db?.currentTenantCompanyId !== undefined) {
+      db.currentTenantCompanyId = currentCompanyId;
+    }
 
     this.registrarHistorico(msg.from, 'cliente', texto);
     this.atualizarMetrica('total_mensagens');
@@ -2410,7 +2416,7 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
 
       try {
         const lookupPhone = estado.contexto?.professional_candidate?.lookup_phone || msg.from;
-        const authResult = await db.authenticateProfessionalSession(lookupPhone, texto.trim());
+        const authResult = await db.authenticateProfessionalSession(lookupPhone, texto.trim(), estado.contexto?.professional_candidate?.company_id || estado.contexto?.professional_session?.company_id || null);
         if (!authResult?.professional_id) {
           return this._send(client, msg.from, '❌ Senha profissional incorreta. Tente novamente ou digite 0 para voltar.');
         }
@@ -2442,7 +2448,7 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
 
       if (num === '1') {
         const today = this._getSaoPauloToday();
-        const appointments = await db.getProfessionalAppointmentsForDate(professionalId, today);
+        const appointments = await db.getProfessionalAppointmentsForDate(professionalId, today, professionalCompanyId);
         estado.etapa = 'aguardando_area_profissional_retorno';
         if (!appointments.length) {
           return this._send(client, msg.from, `📅 *Agenda de hoje*\n\nNenhum atendimento ativo para ${this._formatDateLabel(today)}.\n\n0️⃣ Voltar`);
@@ -2453,7 +2459,7 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
       if (num === '2') {
         const startDate = this._getSaoPauloToday();
         const endDate = this._addDays(startDate, 6);
-        const appointments = await db.getProfessionalAppointmentsByDateRange(professionalId, startDate, endDate);
+        const appointments = await db.getProfessionalAppointmentsByDateRange(professionalId, startDate, endDate, professionalCompanyId);
         estado.etapa = 'aguardando_area_profissional_retorno';
         if (!appointments.length) {
           return this._send(client, msg.from, `🗓️ *Agenda da semana*\n\nNenhum atendimento ativo entre ${this._formatDateLabel(startDate)} e ${this._formatDateLabel(endDate)}.\n\n0️⃣ Voltar`);
@@ -2462,7 +2468,7 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
       }
 
       if (num === '3') {
-        const appointments = await db.getProfessionalUpcomingAppointments(professionalId, 5);
+        const appointments = await db.getProfessionalUpcomingAppointments(professionalId, 5, professionalCompanyId);
         estado.etapa = 'aguardando_area_profissional_retorno';
         if (!appointments.length) {
           return this._send(client, msg.from, '⏭️ *Próximos atendimentos*\n\nNenhum próximo atendimento encontrado.\n\n0️⃣ Voltar');

@@ -33,26 +33,43 @@ const normalizeAppointmentItemPayload = (rawPayload, appointmentId, professional
   };
 };
 
-const getProfessionalFinancialConfig = async (client, professionalId) => {
+const getProfessionalFinancialConfig = async (client, professionalId, companyId = null) => {
   if (!professionalId) return {};
-  const result = await client.query(
-    'SELECT default_service_commission_percent, default_product_commission_percent FROM professionals WHERE id = $1',
-    [professionalId]
-  );
+  const params = [professionalId];
+  let query = 'SELECT default_service_commission_percent, default_product_commission_percent FROM professionals WHERE id = $1';
+
+  if (companyId) {
+    params.push(companyId);
+    query += ' AND company_id = $2';
+  }
+
+  const result = await client.query(query, params);
   if (result.rowCount === 0) return {};
   return result.rows[0];
 };
 
-const getCatalogCommission = async (client, itemType, itemId) => {
+const getCatalogCommission = async (client, itemType, itemId, companyId = null) => {
   if (!itemType || !itemId) return undefined;
 
   if (itemType === 'service') {
-    const result = await client.query('SELECT commission_percent FROM services WHERE id = $1', [itemId]);
+    const params = [itemId];
+    let query = 'SELECT commission_percent FROM services WHERE id = $1';
+    if (companyId) {
+      params.push(companyId);
+      query += ' AND company_id = $2';
+    }
+    const result = await client.query(query, params);
     return result.rowCount > 0 ? result.rows[0].commission_percent : undefined;
   }
 
   if (itemType === 'product') {
-    const result = await client.query('SELECT commission_percent FROM products WHERE id = $1', [itemId]);
+    const params = [itemId];
+    let query = 'SELECT commission_percent FROM products WHERE id = $1';
+    if (companyId) {
+      params.push(companyId);
+      query += ' AND company_id = $2';
+    }
+    const result = await client.query(query, params);
     return result.rowCount > 0 ? result.rows[0].commission_percent : undefined;
   }
 
@@ -60,7 +77,7 @@ const getCatalogCommission = async (client, itemType, itemId) => {
 };
 
 const buildAppointmentFinancialItems = async (client, appointment, newRawItems = [], globalConfig = {}) => {
-  const professionalConfig = await getProfessionalFinancialConfig(client, appointment.professional_id);
+  const professionalConfig = await getProfessionalFinancialConfig(client, appointment.professional_id, appointment.company_id || null);
   const rawItems = [];
 
   if (appointment.service_id || appointment.price !== undefined) {
@@ -87,7 +104,7 @@ const buildAppointmentFinancialItems = async (client, appointment, newRawItems =
 
   for (const item of rawItems) {
     if ((item.item_type === 'service' || item.item_type === 'product') && item.item_id && item.commission_percent === undefined) {
-      const commission = await getCatalogCommission(client, item.item_type, item.item_id);
+      const commission = await getCatalogCommission(client, item.item_type, item.item_id, appointment.company_id || null);
       if (commission !== undefined && commission !== null) {
         item.commission_percent = commission;
       }

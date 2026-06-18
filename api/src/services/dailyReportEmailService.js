@@ -37,6 +37,7 @@ const resolveDailyReportRecipients = async (payloadRecipients, {
   env = process.env,
   pool = null,
   resolveBusiness = resolveBusinessInfo,
+  companyId = null,
 } = {}) => {
   const recipients = normalizeRecipientList(payloadRecipients);
   if (recipients.length > 0) return recipients;
@@ -45,7 +46,7 @@ const resolveDailyReportRecipients = async (payloadRecipients, {
   if (envRecipients.length > 0) return envRecipients;
 
   if (pool && typeof pool.query === 'function' && typeof resolveBusiness === 'function') {
-    const business = await resolveBusiness(pool);
+    const business = await resolveBusiness(pool, { companyId });
     const businessRecipients = normalizeRecipientList(business?.email);
     if (businessRecipients.length > 0) return businessRecipients;
   }
@@ -114,11 +115,13 @@ const sendDailyReportEmail = async ({
   env = process.env,
   createTransport = nodemailer.createTransport,
   resolveBusiness = resolveBusinessInfo,
+  companyId = null,
 }) => {
   const recipients = await resolveDailyReportRecipients(to, {
     env,
     pool,
     resolveBusiness,
+    companyId,
   });
   if (recipients.length === 0) {
     const error = new Error('At least one daily report recipient is required');

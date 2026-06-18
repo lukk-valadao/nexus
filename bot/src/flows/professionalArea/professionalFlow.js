@@ -140,7 +140,7 @@ class ProfessionalFlow extends BaseFlow {
 
       let authResult = null;
       try {
-        authResult = await db.authenticateProfessionalSession(lookupPhone, text);
+        authResult = await db.authenticateProfessionalSession(lookupPhone, text, session.contexto?.professional_candidate?.company_id || null);
       } catch (err) {
         console.error('[ProfessionalFlow] Erro ao autenticar:', err.message);
       }
@@ -187,6 +187,7 @@ class ProfessionalFlow extends BaseFlow {
         professional_name: authResult.professional_name,
         user_id: authResult.user_id,
         user_name: authResult.user_name,
+        company_id: authResult.company_id || null,
         authenticated_at: new Date().toISOString()
       };
 
@@ -203,6 +204,7 @@ class ProfessionalFlow extends BaseFlow {
     // 2. ESTADO: SUBMENU_PRO
     if (session.etapa === Stages.SUBMENU_PRO) {
       const professionalId = session.contexto?.professional_session?.professional_id || session.authenticated_pro?.id;
+      const professionalCompanyId = session.contexto?.professional_session?.company_id || null;
 
       if (!professionalId) {
         session.fluxo_atual = null;
@@ -234,7 +236,7 @@ class ProfessionalFlow extends BaseFlow {
         const today = this._getSaoPauloToday();
         let appointments = [];
         try {
-          appointments = await db.getProfessionalAppointmentsForDate(professionalId, today);
+          appointments = await db.getProfessionalAppointmentsForDate(professionalId, today, professionalCompanyId);
         } catch (e) {
           console.error(e);
         }
@@ -261,7 +263,7 @@ class ProfessionalFlow extends BaseFlow {
         const endDate = this._addDays(startDate, 6);
         let appointments = [];
         try {
-          appointments = await db.getProfessionalAppointmentsByDateRange(professionalId, startDate, endDate);
+          appointments = await db.getProfessionalAppointmentsByDateRange(professionalId, startDate, endDate, professionalCompanyId);
         } catch (e) {
           console.error(e);
         }
@@ -286,7 +288,7 @@ class ProfessionalFlow extends BaseFlow {
       if (text === '3') {
         let appointments = [];
         try {
-          appointments = await db.getProfessionalUpcomingAppointments(professionalId, 5);
+          appointments = await db.getProfessionalUpcomingAppointments(professionalId, 5, professionalCompanyId);
         } catch (e) {
           console.error(e);
         }
@@ -311,7 +313,7 @@ class ProfessionalFlow extends BaseFlow {
       if (text === '4') {
         const today = this._getSaoPauloToday();
         try {
-          const finance = await db.getProfessionalFinanceSummary(professionalId, today, today);
+          const finance = await db.getProfessionalFinanceSummary(professionalId, today, today, professionalCompanyId);
           session.etapa = Stages.RETORNO_PRO;
           const msgText = this._formatProfessionalFinanceMessage('💰 *Faturamento de Hoje*', finance, {
             professionalName: session.contexto?.professional_session?.professional_name || session.authenticated_pro?.nome,
@@ -337,7 +339,7 @@ class ProfessionalFlow extends BaseFlow {
         const startDate = this._getSaoPauloToday();
         const endDate = this._addDays(startDate, 6);
         try {
-          const finance = await db.getProfessionalFinanceSummary(professionalId, startDate, endDate);
+          const finance = await db.getProfessionalFinanceSummary(professionalId, startDate, endDate, professionalCompanyId);
           session.etapa = Stages.RETORNO_PRO;
           const msgText = this._formatProfessionalFinanceMessage('📈 *Faturamento da Semana*', finance, {
             professionalName: session.contexto?.professional_session?.professional_name || session.authenticated_pro?.nome,

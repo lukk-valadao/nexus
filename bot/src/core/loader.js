@@ -2,22 +2,45 @@ const db = require('../services/DatabaseService');
 
 class ConfigLoader {
   constructor() {
-    this.cache = null;
+    this.cache = new Map();
   }
 
-  clearCache() {
-    this.cache = null;
+  clearCache(companyId = null) {
+    if (!companyId) {
+      this.cache.clear();
+      return;
+    }
+    this.cache.delete(String(companyId));
   }
 
   /**
    * 🚀 Carrega todas as configurações estritamente do Banco de Dados.
    * Transforma a estrutura plana do DB para o formato esperado pelo Bot.
    */
-  async loadAll() {
-    console.log('🔄 Carregando configurações do Banco de Dados...');
+  async loadAll(options = {}) {
+    const resolvedCompanyId = options.companyId || await db.resolveDefaultTenantCompanyId();
+    const cacheKey = String(resolvedCompanyId || '__default__');
+    const useCache = options.useCache !== false;
+
+    if (!resolvedCompanyId) {
+      console.warn('[BOT SETTINGS] No tenant mapping available. Using global compatibility fallback.');
+    }
+
+    if (useCache && this.cache.has(cacheKey)) {
+      return this.cache.get(cacheKey);
+    }
+
+    console.log('🔄 Carregando configurações do Banco de Dados...', {
+      companyId: resolvedCompanyId,
+      allowGlobalFallback: options.allowGlobalFallback !== false,
+    });
     
     try {
-      const dbConfigs = await db.getSettings();
+      const dbConfigs = await db.getSettings({
+        companyId: resolvedCompanyId,
+        allowGlobalFallback: options.allowGlobalFallback !== false,
+        useCache,
+      });
       const merged = {};
 
       // 1. Processa Categorias de Raiz (Empresa, Menu, Serviços, etc)
@@ -53,12 +76,18 @@ class ConfigLoader {
 
       // 4. Processa Fluxos Dinâmicos (Dicionário de JSONs)
       merged.flows = dbConfigs.flows || {};
+      merged.gallery = dbConfigs.gallery || {};
+
+      merged.__tenant = {
+        companyId: resolvedCompanyId,
+        source: resolvedCompanyId ? 'resolved-default-company' : 'global-compatibility',
+      };
 
       // 5. Injeta dados VIVOS das tabelas dinâmicas (Dashboard) para garantir sincronia
       try {
-        const dynamicServices = await db.getServices(true);
-        const dynamicStaff = await db.getProfessionals(true);
-        const dynamicProducts = await db.getProducts(true);
+        const dynamicServices = await db.getServices(true, resolvedCompanyId);
+        const dynamicStaff = await db.getProfessionals(true, resolvedCompanyId);
+        const dynamicProducts = await db.getProducts(true, resolvedCompanyId);
 
         if (!merged.services) merged.services = {};
         merged.services.lista = dynamicServices;
@@ -74,7 +103,7 @@ class ConfigLoader {
         console.warn('⚠️ Falha ao sincronizar dados dinâmicos do dashboard, usando fallback estático:', err.message);
       }
 
-      this.cache = merged;
+      this.cache.set(cacheKey, merged);
       return merged;
     } catch (e) {
       console.error('❌ Falha crítica ao carregar configurações do Banco de Dados:', e.message);
