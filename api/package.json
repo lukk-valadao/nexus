@@ -6,7 +6,12 @@
   "scripts": {
     "start": "node src/server.js",
     "dev": "node src/server.js",
-    "test": "node --test src/__tests__/*.test.js"
+    "test": "node --test src/__tests__/*.test.js",
+    "migrate:create": "node scripts/run-migrations.js create",
+    "migrate:up": "node scripts/run-migrations.js up",
+    "migrate:down": "node scripts/run-migrations.js down",
+    "migrate:status": "node scripts/migration-status.js",
+    "migrate:baseline:mark": "node scripts/mark-baseline-applied.js"
   },
   "dependencies": {
     "bcryptjs": "^3.0.3",
@@ -16,13 +21,13 @@
     "express-rate-limit": "^8.3.2",
     "fs-extra": "^11.2.0",
     "helmet": "^8.1.0",
+    "jsonwebtoken": "^9.0.2",
+    "node-pg-migrate": "^8.0.4",
     "nodemailer": "^6.9.13",
     "pdfkit": "^0.15.0",
-    "jsonwebtoken": "^9.0.2",
     "pg": "^8.11.3",
     "zod": "^3.25.76"
-  }
-  ,
+  },
   "devDependencies": {
     "pg-mem": "^2.1.3"
   }
