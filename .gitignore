@@ -83,3 +83,6 @@ Thumbs.db
 # ====== INTERNAL / TEMP ======
 keygen/
 scripts/security/scanner/security-audit.json
+PROJECT_IDENTITY.md
+/e
+bot/assets/logo/logo_178*.png
