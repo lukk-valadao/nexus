@@ -66,6 +66,12 @@ test('buildDailyReportEmailJobEnvelope requires companyId', () => {
 test('createDailyReportEmailQueue builds the daily report queue with retry defaults', async () => {
   const queue = createDailyReportEmailQueue({
     REDIS_URL: 'redis://127.0.0.1:6399',
+  }, {
+    createRedisClientImpl: () => ({
+      on() {},
+      quit() {},
+      disconnect() {},
+    }),
   });
 
   assert.equal(queue.name, 'reports.daily');

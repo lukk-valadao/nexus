@@ -65,8 +65,9 @@ function buildDailyReportEmailJobEnvelope({
   };
 }
 
-function createDailyReportEmailQueue(env = process.env) {
-  const connection = createRedisClient(env);
+function createDailyReportEmailQueue(env = process.env, options = {}) {
+  const createRedisClientImpl = options.createRedisClientImpl || createRedisClient;
+  const connection = createRedisClientImpl(env);
 
   return new Queue(DAILY_REPORT_QUEUE_NAME, {
     connection,
