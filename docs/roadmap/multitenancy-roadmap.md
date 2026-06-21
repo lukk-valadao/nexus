@@ -120,6 +120,23 @@ Próxima etapa recomendada — Fase 8.2
 * conectar lifecycle de QR, readiness e health por instância ao painel operacional
 * decidir entre isolamento por processos próprios ou adoção de gateway WhatsApp externo
 
+Atualização após Fase 8.2 — Multi-Container Bot Lab
+
+Estado implementado:
+
+* `docker-compose.bot-lab.yml` valida localmente `2` bots no mesmo ambiente
+* `bot_tenant_a` e `bot_tenant_b` operam com `COMPANY_ID`, `BOT_INSTANCE_ID`, `BOT_SESSION_PATH` e `BOT_INTERNAL_PORT` exclusivos
+* volumes de sessao do WhatsApp ficaram isolados por tenant
+* healthcheck por bot foi adicionado via `GET /health`
+* `bot_status` passou a distinguir `companyId`, `botInstanceId`, `runtime`, `sessionPath` e `internalPort`
+* o laboratorio provou que dois containers podem coexistir sem compartilhar sessao, estado ou porta interna
+
+Próxima etapa recomendada — Fase 8.3
+
+* amarrar roteamento operacional e observabilidade da API para multiplas instancias de bot
+* definir estrategia de notificacao por tenant quando houver mais de um bot simultaneo
+* preparar automacao de lifecycle por instancia antes de discutir deploy produtivo multi-bot
+
 Fase 6 — LGPD e Relacionamento
 
 Antes de campanhas.

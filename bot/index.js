@@ -65,7 +65,18 @@ const client = new Client({
 // === RUNTIME CANÔNICO DE MENSAGENS ===
 let botRuntime;
 let botReady = false;
-const internalPort = Number(process.env.BOT_INTERNAL_PORT || 3010);
+const internalPort = runtimeConfig.internalPort;
+
+function buildRuntimeStatusPayload(overrides = {}) {
+  return {
+    companyId: runtimeConfig.companyId,
+    botInstanceId: runtimeConfig.botInstanceId,
+    runtime: runtimeConfig.runtimeName,
+    sessionPath: runtimeConfig.sessionPath,
+    internalPort,
+    ...overrides,
+  };
+}
 
 function normalizePhoneDigits(value) {
   return String(value || '').replace(/\D/g, '');
@@ -131,6 +142,22 @@ async function sendProfessionalNotification(payload = {}) {
 }
 
 const internalServer = http.createServer((req, res) => {
+  if (req.method === 'GET' && req.url === '/health') {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({
+      ok: true,
+      status: botReady ? 'online' : 'starting',
+      connected: botReady,
+      qrRequired: botReady === false,
+      companyId: runtimeConfig.companyId,
+      botInstanceId: runtimeConfig.botInstanceId,
+      runtime: runtimeConfig.runtimeName,
+      sessionPath: runtimeConfig.sessionPath,
+      internalPort,
+    }));
+    return;
+  }
+
   const allowedInternalPaths = new Set([
     '/internal/professional-notifications',
     '/internal/settings/cache/invalidate',
@@ -224,8 +251,7 @@ client.on("qr", async (qr) => {
       }
     });
     await db.updateBotStatus('waiting_qr', qrImageBase64, {
-      companyId: runtimeConfig.companyId,
-      botInstanceId: runtimeConfig.botInstanceId,
+      ...buildRuntimeStatusPayload(),
       qrRequired: true,
       health: 'waiting_qr',
     });
@@ -238,8 +264,7 @@ client.on("ready", async () => {
   botReady = true;
   console.log(`✅ ${CONFIGS.company?.empresa?.nome || 'Bot'} - Online!`);
   await db.updateBotStatus('online', null, {
-    companyId: runtimeConfig.companyId,
-    botInstanceId: runtimeConfig.botInstanceId,
+    ...buildRuntimeStatusPayload(),
     qrRequired: false,
     health: 'healthy',
   });
@@ -249,8 +274,7 @@ client.on("disconnected", async () => {
     botReady = false;
     console.log("❌ Bot desconectado!");
     await db.updateBotStatus('offline', null, {
-      companyId: runtimeConfig.companyId,
-      botInstanceId: runtimeConfig.botInstanceId,
+      ...buildRuntimeStatusPayload(),
       qrRequired: false,
       health: 'disconnected',
     });
@@ -266,6 +290,11 @@ client.on("disconnected", async () => {
 (async () => {
   console.log('🚀 Iniciando bot...');
   await fs.ensureDir(runtimeConfig.sessionPath);
+  await db.updateBotStatus('starting', null, {
+    ...buildRuntimeStatusPayload(),
+    qrRequired: false,
+    health: 'starting',
+  });
   await carregarConfigs();
   console.log('📦 Inicializando runtime canônico do bot...', {
     companyId: runtimeConfig.companyId,

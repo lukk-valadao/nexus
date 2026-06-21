@@ -4,6 +4,7 @@ const path = require('path');
 
 const BotRuntime = require('../runtime/BotRuntime');
 const {
+  resolveBotInternalPort,
   resolveBotSessionPath,
   resolveRuntimeConfig,
 } = require('../runtime/runtimeConfig');
@@ -72,4 +73,42 @@ test('session path é derivado por botInstanceId quando BOT_SESSION_PATH não é
   });
 
   assert.equal(derived, path.resolve('/tmp/nexus-bot', '.sessions', 'bot-tenant-a'));
+});
+
+test('bot instances diferentes geram session paths diferentes', async () => {
+  const pathA = resolveBotSessionPath({
+    env: {},
+    cwd: '/tmp/nexus-bot',
+    botInstanceId: 'tenant-a',
+  });
+  const pathB = resolveBotSessionPath({
+    env: {},
+    cwd: '/tmp/nexus-bot',
+    botInstanceId: 'tenant-b',
+  });
+
+  assert.notEqual(pathA, pathB);
+});
+
+test('BOT_INTERNAL_PORT inválida falha cedo', async () => {
+  assert.throws(
+    () => resolveBotInternalPort({ BOT_INTERNAL_PORT: '70000' }),
+    /BOT_INTERNAL_PORT must be an integer/i
+  );
+});
+
+test('resolveRuntimeConfig inclui runtime e porta interna válidos', async () => {
+  const result = resolveRuntimeConfig({
+    env: {
+      COMPANY_ID,
+      BOT_INSTANCE_ID: 'tenant-a',
+      BOT_INTERNAL_PORT: '3011',
+      INTERNAL_API_KEY: 'secret',
+      API_BASE_URL: 'http://api:3001',
+    },
+    cwd: '/tmp/nexus-bot',
+  });
+
+  assert.equal(result.runtimeName, 'message-router');
+  assert.equal(result.internalPort, 3011);
 });

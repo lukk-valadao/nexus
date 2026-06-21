@@ -1,0 +1,82 @@
+services:
+  bot_tenant_a:
+    build:
+      context: ./bot
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    env_file:
+      - .env.bot
+    environment:
+      - COMPANY_ID=11111111-1111-4111-8111-111111111111
+      - BOT_INSTANCE_ID=tenant-a
+      - BOT_SESSION_PATH=/app/.sessions/tenant-a
+      - BOT_INTERNAL_PORT=3010
+      - INTERNAL_API_KEY=${INTERNAL_API_KEY:-dev-admin-key}
+      - API_BASE_URL=${API_BASE_URL:-http://api:3001}
+    volumes:
+      - bot_sessions_tenant_a:/app/.sessions
+      - /etc/machine-id:/etc/machine-id:ro
+      - /etc/machine-id:/var/lib/dbus/machine-id:ro
+      - ./bot/config:/app/config
+      - ./bot/assets:/app/assets
+      - ./bot/src:/app/src
+      - ./bot/index.js:/app/index.js
+      - ./bot/license.jwt:/app/license.jwt
+      - ./keygen:/app/keygen
+      - ./packages:/packages:ro
+    depends_on:
+      db:
+        condition: service_healthy
+      api:
+        condition: service_started
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3010/health >/dev/null 2>&1 || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 45s
+    networks:
+      - nexus_net
+
+  bot_tenant_b:
+    build:
+      context: ./bot
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    env_file:
+      - .env.bot
+    environment:
+      - COMPANY_ID=22222222-2222-4222-8222-222222222222
+      - BOT_INSTANCE_ID=tenant-b
+      - BOT_SESSION_PATH=/app/.sessions/tenant-b
+      - BOT_INTERNAL_PORT=3011
+      - INTERNAL_API_KEY=${INTERNAL_API_KEY:-dev-admin-key}
+      - API_BASE_URL=${API_BASE_URL:-http://api:3001}
+    volumes:
+      - bot_sessions_tenant_b:/app/.sessions
+      - /etc/machine-id:/etc/machine-id:ro
+      - /etc/machine-id:/var/lib/dbus/machine-id:ro
+      - ./bot/config:/app/config
+      - ./bot/assets:/app/assets
+      - ./bot/src:/app/src
+      - ./bot/index.js:/app/index.js
+      - ./bot/license.jwt:/app/license.jwt
+      - ./keygen:/app/keygen
+      - ./packages:/packages:ro
+    depends_on:
+      db:
+        condition: service_healthy
+      api:
+        condition: service_started
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3011/health >/dev/null 2>&1 || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 45s
+    networks:
+      - nexus_net
+
+volumes:
+  bot_sessions_tenant_a:
+  bot_sessions_tenant_b:

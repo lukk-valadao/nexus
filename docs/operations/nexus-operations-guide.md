@@ -154,6 +154,7 @@ Variaveis de ambiente operacionais do bot:
 * `COMPANY_ID`: tenant operacional do processo atual
 * `BOT_INSTANCE_ID`: identificador logico do bot para logs e chamadas internas
 * `BOT_SESSION_PATH`: diretório persistente da sessao WhatsApp da instancia
+* `BOT_INTERNAL_PORT`: porta local do canal interno e do healthcheck da instancia
 * `INTERNAL_API_KEY`: autenticacao interna preferencial entre bot e API
 * `ADMIN_API_KEY`: compatibilidade com ambientes legados
 * `API_BASE_URL`: URL interna da API
@@ -196,10 +197,33 @@ WhatsApp do profissional
 Diagnostico rapido do bot tenant-aware:
 * confirmar `COMPANY_ID` e `BOT_INSTANCE_ID` no container
 * confirmar `BOT_SESSION_PATH` apontando para storage exclusivo da instancia
+* confirmar `BOT_INTERNAL_PORT` sem conflito com outras instancias locais
 * confirmar que o `company_id` das sessoes e clientes no banco corresponde ao tenant esperado
 * confirmar que o `bot_instance_id` em `sessions` e `bot_status` corresponde ao processo
 * validar que o bot usa a mesma empresa nas configuracoes carregadas e nas chamadas internas para a API
 * para testes automatizados do bot, usar `docker compose run --rm bot npm test`
+
+Laboratorio multi-bot (Fase 8.2):
+
+Subir:
+`docker compose -f docker-compose.yml -f docker-compose.bot-lab.yml up -d bot_tenant_a bot_tenant_b`
+
+Ver logs:
+`docker compose -f docker-compose.yml -f docker-compose.bot-lab.yml logs -f bot_tenant_a`
+`docker compose -f docker-compose.yml -f docker-compose.bot-lab.yml logs -f bot_tenant_b`
+
+Listar status:
+`docker compose -f docker-compose.yml -f docker-compose.bot-lab.yml ps`
+
+Parar laboratorio:
+`docker compose -f docker-compose.yml -f docker-compose.bot-lab.yml down`
+
+Limpar sessao de um tenant:
+`docker volume rm nexus_bot_sessions_tenant_a`
+`docker volume rm nexus_bot_sessions_tenant_b`
+
+Consultar status por instancia na API:
+`GET /api/bot/status?companyId=<uuid>&botInstanceId=<bot-instance-id>`
 
 Relatórios
 Diário

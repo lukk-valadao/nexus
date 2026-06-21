@@ -100,3 +100,21 @@ test('saveCustomer rejects whatsapp already linked to another record', async () 
     db.findPhoneOwner = originalFindPhoneOwner;
   }
 });
+
+test('_buildInternalApiHeaders includes companyId and botInstanceId', async () => {
+  const originalBotInstanceId = process.env.BOT_INSTANCE_ID;
+  const originalInternalApiKey = process.env.INTERNAL_API_KEY;
+  process.env.BOT_INSTANCE_ID = 'tenant-a';
+  process.env.INTERNAL_API_KEY = 'internal-secret';
+
+  try {
+    const headers = db._buildInternalApiHeaders('11111111-1111-4111-8111-111111111111');
+    assert.equal(headers['x-company-id'], '11111111-1111-4111-8111-111111111111');
+    assert.equal(headers['x-tenant-id'], '11111111-1111-4111-8111-111111111111');
+    assert.equal(headers['x-bot-instance-id'], 'tenant-a');
+    assert.equal(headers['x-internal-api-key'], 'internal-secret');
+  } finally {
+    process.env.BOT_INSTANCE_ID = originalBotInstanceId;
+    process.env.INTERNAL_API_KEY = originalInternalApiKey;
+  }
+});

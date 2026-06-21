@@ -2,6 +2,8 @@ const path = require('path');
 const { BotTenantContext } = require('../tenant/BotTenantContext');
 
 const BOT_INSTANCE_ID_REGEX = /^[a-zA-Z0-9._:-]{3,120}$/;
+const BOT_INTERNAL_PORT_MIN = 1;
+const BOT_INTERNAL_PORT_MAX = 65535;
 
 function validateBotInstanceId(botInstanceId) {
   const value = String(botInstanceId || '').trim();
@@ -37,6 +39,17 @@ function resolveBotSessionPath({ env = process.env, cwd = process.cwd(), botInst
   return path.resolve(cwd, '.sessions', botInstanceId);
 }
 
+function resolveBotInternalPort(env = process.env) {
+  const rawValue = String(env.BOT_INTERNAL_PORT || '3010').trim();
+  const port = Number.parseInt(rawValue, 10);
+  if (!Number.isInteger(port) || port < BOT_INTERNAL_PORT_MIN || port > BOT_INTERNAL_PORT_MAX) {
+    const error = new Error(`BOT_INTERNAL_PORT must be an integer between ${BOT_INTERNAL_PORT_MIN} and ${BOT_INTERNAL_PORT_MAX}.`);
+    error.code = 'INVALID_BOT_INTERNAL_PORT';
+    throw error;
+  }
+  return port;
+}
+
 function resolveRuntimeConfig({ env = process.env, cwd = process.cwd() } = {}) {
   const tenantContext = new BotTenantContext({ env });
 
@@ -63,6 +76,8 @@ function resolveRuntimeConfig({ env = process.env, cwd = process.cwd() } = {}) {
     companyId,
     botInstanceId,
     sessionPath,
+    internalPort: resolveBotInternalPort(env),
+    runtimeName: 'message-router',
     apiBaseUrl: resolveApiBaseUrl(env),
     internalApiKey: resolveInternalApiKey(env),
   };
@@ -70,7 +85,10 @@ function resolveRuntimeConfig({ env = process.env, cwd = process.cwd() } = {}) {
 
 module.exports = {
   BOT_INSTANCE_ID_REGEX,
+  BOT_INTERNAL_PORT_MAX,
+  BOT_INTERNAL_PORT_MIN,
   resolveApiBaseUrl,
+  resolveBotInternalPort,
   resolveBotSessionPath,
   resolveInternalApiKey,
   resolveRuntimeConfig,

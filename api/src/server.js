@@ -61,6 +61,7 @@ const { ProfessionalAppointmentNotificationService } = require('./services/Profe
 const { createGetAppointmentReceiptHandler } = require('./controllers/appointmentReceiptController');
 const { createGetDailyReportHandler, createGetDailyReportPdfHandler, createSendDailyReportHandler } = require('./controllers/dailyReportController');
 const { createDailyReportAutomationScheduler } = require('./services/dailyReportAutomationService');
+const { normalizeBotStatusRow } = require('./services/botStatusService');
 const { buildSettingsService, logSettingsFallback } = require('./services/settingsService');
 const { enqueueDailyReportEmailJob } = require('./jobs/dailyReportJobs');
 const { enqueueDocumentExportJob } = require('./jobs/documentExportJobs');
@@ -2815,8 +2816,8 @@ app.delete('/api/vouchers/:key', async (req, res) => {
 // === ROUTES FOR BOT STATUS ===
 app.get('/api/bot/status', async (req, res) => {
     try {
-        const companyId = req.tenant?.companyId || req.headers['x-company-id'] || req.headers['x-tenant-id'] || null;
-        const botInstanceId = req.headers['x-bot-instance-id'] || null;
+        const companyId = req.query.companyId || req.tenant?.companyId || req.headers['x-company-id'] || req.headers['x-tenant-id'] || null;
+        const botInstanceId = req.query.botInstanceId || req.headers['x-bot-instance-id'] || null;
         let result;
 
         if (companyId && botInstanceId) {
@@ -2834,7 +2835,7 @@ app.get('/api/bot/status', async (req, res) => {
         }
 
         if (result.rows.length > 0) {
-            res.json(result.rows[0]);
+            res.json(normalizeBotStatusRow(result.rows[0]));
         } else {
             res.status(404).json({ error: 'Bot status not found' });
         }

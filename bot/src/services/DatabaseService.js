@@ -338,6 +338,9 @@ class DatabaseService {
         const botInstanceId = String(options.botInstanceId || process.env.BOT_INSTANCE_ID || 'default').trim();
         const qrRequired = options.qrRequired === true || status === 'waiting_qr';
         const health = options.health || (status === 'online' ? 'healthy' : status === 'offline' ? 'disconnected' : 'degraded');
+        const runtime = String(options.runtime || 'message-router').trim();
+        const sessionPath = options.sessionPath ? String(options.sessionPath).trim() : null;
+        const internalPort = Number.isInteger(options.internalPort) ? options.internalPort : Number.parseInt(options.internalPort, 10) || null;
 
         const values = [
             companyId,
@@ -346,6 +349,9 @@ class DatabaseService {
             qr_code,
             qrRequired,
             health,
+            runtime,
+            sessionPath,
+            internalPort,
         ];
 
         const query = `
@@ -356,15 +362,21 @@ class DatabaseService {
                 qr_code,
                 qr_required,
                 health,
+                runtime,
+                session_path,
+                internal_port,
                 last_seen,
                 last_update
             )
-            VALUES ($1, $2, $3, $4, $5, $6, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
             ON CONFLICT (company_id, bot_instance_id) DO UPDATE SET
                 status = EXCLUDED.status,
                 qr_code = EXCLUDED.qr_code,
                 qr_required = EXCLUDED.qr_required,
                 health = EXCLUDED.health,
+                runtime = EXCLUDED.runtime,
+                session_path = EXCLUDED.session_path,
+                internal_port = EXCLUDED.internal_port,
                 last_seen = CURRENT_TIMESTAMP,
                 last_update = CURRENT_TIMESTAMP
         `;
