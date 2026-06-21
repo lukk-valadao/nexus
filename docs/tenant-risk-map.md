@@ -85,6 +85,23 @@ Severidade:
 
 * critica
 
+### R6. DB Explorer Genérico (`/api/db/*`)
+
+Estado atual:
+* O endpoint `/api/db/*` fornecia acesso CRUD genérico e direto a tabelas do banco de dados, ignorando isolamento de tenant em certos fluxos e permitindo que qualquer usuário autenticado visualizasse ou alterasse dados sensíveis.
+
+Impacto:
+* Quebra completa do modelo multi-tenant, permitindo vazamento ou exclusão de dados cross-tenant e exposição de tabelas sensíveis (como `users`, `sessions`, `audit_logs`).
+
+Severidade:
+* Crítica (Corrigido na Fase 7.2A)
+
+Mitigação (Fase 7.2A):
+* Bloqueio completo do endpoint em ambientes de produção (`NODE_ENV=production`).
+* Acesso restrito estritamente a usuários com a role `superadmin` em ambientes de desenvolvimento/teste.
+* Criação de uma allowlist estrita de tabelas de negócios (`appointments`, `customers`, `professionals`, etc.), bloqueando explicitamente tabelas de infraestrutura e sensíveis.
+* Enforcamento obrigatório de tenant context (`company_id = req.tenant.companyId`) em qualquer consulta dinâmica.
+
 ## SPOFs identificados
 
 ### S1. VPS unica
@@ -187,3 +204,13 @@ Prioridade seguinte:
 1. customers e sessions tenant-aware
 2. logs e auditoria por tenant
 3. jobs, cache e replicas preparados para segregacao
+
+Prioridade Fase 7.2A:
+
+1. Tenant Security Hardening (Isolamento completo do endpoint `/api/db/*` e logs de auditoria detalhados) - **Concluído**
+
+Prioridade Fase 7.2B:
+
+1. Index Optimization (Criação de índices compostos e específicos com `company_id` nas tabelas transacionais e cadastros do banco de dados) - **Concluído**
+
+

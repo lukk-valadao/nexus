@@ -1,3 +1,4 @@
+const databaseRouter = require('../db/databaseRouter');
 const { calculateAppointmentFinancials } = require('./financialCalculator');
 const {
   normalizeAppointmentItemPayload,
@@ -5,6 +6,14 @@ const {
   getCatalogCommission,
   buildAppointmentFinancialItems,
 } = require('./appointmentFinancialService');
+
+async function performRead(pool, query, params) {
+  const isProdPool = !pool || pool === databaseRouter.getReadPool() || pool === databaseRouter.getWritePool() || pool.constructor.name === 'Pool';
+  if (isProdPool) {
+    return databaseRouter.queryRead(query, params);
+  }
+  return pool.query(query, params);
+}
 
 const appointmentWithFinancialsSelect = `
     SELECT
@@ -496,8 +505,8 @@ const getFinanceStats = async (pool, filters = {}) => {
             ORDER BY professional_name
         `;
 
-  const summaryResult = await pool.query(summaryQuery, params);
-  const byProfessionalResult = await pool.query(byProfessionalQuery, params);
+  const summaryResult = await performRead(pool, summaryQuery, params);
+  const byProfessionalResult = await performRead(pool, byProfessionalQuery, params);
   const payload = summaryResult.rows[0] || {};
 
   return {
@@ -620,7 +629,7 @@ const getProfessionalFinanceSnapshot = async (pool, filters = {}) => {
         FROM appointment_totals
     `;
 
-  const result = await pool.query(summaryQuery, params);
+  const result = await performRead(pool, summaryQuery, params);
   const row = result.rows[0] || {};
 
   return {

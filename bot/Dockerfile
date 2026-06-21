@@ -1,5 +1,5 @@
 # Stage 1: Build & Obfuscate
-FROM node:18-bullseye-slim AS builder
+FROM node:20-bullseye-slim AS builder
 
 WORKDIR /app
 
@@ -19,7 +19,7 @@ RUN if [ -d "src" ] && [ -f "index.js" ]; then \
     fi
 
 # Stage 2: Production Image limpa e blindada
-FROM node:18-bullseye-slim
+FROM node:20-bullseye-slim
 
 # Dependências nativas e bibliotecas de sistema para o Puppeteer rodar sem sandbox
 RUN apt-get update && apt-get install -y \
@@ -37,7 +37,7 @@ WORKDIR /app
 COPY package*.json ./
 
 # Instala apenas as dependências de produção para salvar espaço e não carregar o obfuscator
-RUN npm install --only=production
+RUN npm install --omit=dev
 
 # AGORA A MÁGICA: Traz os arquivos OFUSCADOS da fase de build para a imagem final, descartando originais
 COPY --from=builder /app/dist/src /app/src

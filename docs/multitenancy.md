@@ -205,7 +205,6 @@ Prioridade de governanca e auditoria:
 
 * ligar varios tenants em producao
 * permitir login por tenant no frontend
-* separar sessao do bot por tenant
 * provisionar onboarding multiempresa
 * mudar regras de negocio atuais
 
@@ -216,3 +215,38 @@ Persistem como risco estrutural para a proxima fase:
 * `leads`, porque o isolamento depende da consolidacao real de `company_id` no fluxo inteiro
 * `customers`, `sessions`, `requests`, `metrics`, `security_events` e `security_incidents`
 * controladores externos que ainda precisam receber guard tenant-aware dedicado, como recibo e relatorios
+
+## Fase 8.0 - Bot Multi-Tenant Foundation
+
+Estado atual do bot:
+
+* `BotTenantContext` centraliza resolucao de `companyId`, `botInstanceId`, timezone e branding
+* o modo suportado nesta fase e `1 bot instance -> 1 companyId`
+* `COMPANY_ID` e a fonte primaria do tenant operacional do bot
+* `BOT_INSTANCE_ID` identifica a instancia logica para chamadas internas e logs
+* chave logica de sessao, fila e estado do roteador: `companyId + phone`
+
+Inventario dos acoplamentos single-tenant encontrados no bot antes da correcao:
+
+* `SessionManager` carregava sessao por telefone puro
+* `MessageRouter` serializava fila por `msg.from`
+* `MessageHandler` mantinha estado em memoria por telefone puro
+* `ConfigLoader` aceitava fallback implicito de tenant default
+* `BookingService` e `AvailabilityService` liam dados operacionais sem exigir tenant explicito
+* `DatabaseService` aceitava contexto global implicito via `currentTenantCompanyId`
+* chamadas internas para API nao enviavam `x-bot-instance-id`
+
+Correções aplicadas:
+
+* sessao logica tenant-aware em `SessionManager`, `MessageRouter` e runtime legado do bot
+* loaders operacionais passaram a exigir `companyId`
+* chamadas internas do bot para API enviam `x-tenant-id` e `x-bot-instance-id`
+* logs principais do bot carregam `companyId`, `botInstanceId` e telefone mascarado quando aplicavel
+
+Estratégia futura principal:
+
+* `1 container/processo por tenant`
+
+Estratégia futura alternativa:
+
+* gateway WhatsApp externo desacoplado do processo do bot

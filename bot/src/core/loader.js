@@ -1,8 +1,10 @@
 const db = require('../services/DatabaseService');
+const { BotTenantContext } = require('../tenant/BotTenantContext');
 
 class ConfigLoader {
   constructor() {
     this.cache = new Map();
+    this.tenantContext = new BotTenantContext({ loader: this });
   }
 
   clearCache(companyId = null) {
@@ -18,13 +20,12 @@ class ConfigLoader {
    * Transforma a estrutura plana do DB para o formato esperado pelo Bot.
    */
   async loadAll(options = {}) {
-    const resolvedCompanyId = options.companyId || await db.resolveDefaultTenantCompanyId();
+    const resolvedCompanyId = this.tenantContext.resolveCompanyId({
+      companyId: options.companyId,
+      allowCompatibilityFallback: options.allowGlobalFallback !== false,
+    });
     const cacheKey = String(resolvedCompanyId || '__default__');
     const useCache = options.useCache !== false;
-
-    if (!resolvedCompanyId) {
-      console.warn('[BOT SETTINGS] No tenant mapping available. Using global compatibility fallback.');
-    }
 
     if (useCache && this.cache.has(cacheKey)) {
       return this.cache.get(cacheKey);
@@ -80,7 +81,7 @@ class ConfigLoader {
 
       merged.__tenant = {
         companyId: resolvedCompanyId,
-        source: resolvedCompanyId ? 'resolved-default-company' : 'global-compatibility',
+        source: options.companyId ? 'explicit-company' : 'env-company',
       };
 
       // 5. Injeta dados VIVOS das tabelas dinâmicas (Dashboard) para garantir sincronia

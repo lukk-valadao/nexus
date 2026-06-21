@@ -487,8 +487,104 @@ test('daily report send endpoint rejects async jobs when companyId is not a UUID
   });
 });
 
+test('daily report pdf endpoint enqueues a job when async mode is enabled', async () => {
+  const handler = createGetDailyReportPdfHandler({
+    enqueueJob: async ({ companyId, exportType, reference, requestedBy, requestId }) => {
+      assert.equal(companyId, '11111111-1111-4111-8111-111111111111');
+      assert.equal(exportType, 'daily_report');
+      assert.equal(reference, '2026-06-09');
+      assert.equal(requestedBy, 'user-1');
+      assert.equal(requestId, 'req-123');
+      return {
+        jobId: 'job-123',
+        queueName: 'exports.documents',
+      };
+    },
+    shouldEnqueue: () => true,
+    buildReport: async () => {
+      throw new Error('should not be called');
+    },
+  });
+
+  const req = {
+    query: { date: '2026-06-09' },
+    tenant: { companyId: '11111111-1111-4111-8111-111111111111' },
+    requestId: 'req-123',
+    user: { id: 'user-1' },
+    app: { locals: { pool: {} } },
+  };
+  const res = createMockRes();
+
+  await handler(req, res);
+
+  assert.equal(res.statusCode, 202);
+  assert.deepEqual(res.body, {
+    success: true,
+    status: 'queued',
+    message: 'Document export queued successfully.',
+    jobId: 'job-123',
+    queueName: 'exports.documents',
+  });
+});
+
+test('daily report pdf endpoint rejects async jobs when companyId is not a UUID', async () => {
+  const handler = createGetDailyReportPdfHandler({
+    enqueueJob: async () => {
+      throw new Error('should not be called');
+    },
+    shouldEnqueue: () => true,
+    buildReport: async () => {
+      throw new Error('should not be called');
+    },
+  });
+
+  const req = {
+    query: { date: '2026-06-09' },
+    tenant: { companyId: 'company-a' },
+    requestId: 'req-123',
+    user: { id: 'user-1' },
+    app: { locals: { pool: {} } },
+  };
+  const res = createMockRes();
+
+  await handler(req, res);
+
+  assert.equal(res.statusCode, 400);
+  assert.deepEqual(res.body, {
+    error: 'companyId must be a valid UUID for async jobs.',
+  });
+});
+
+test('daily report pdf endpoint falls back to sync rendering when enqueue fails', async () => {
+  const pdfBuffer = Buffer.from('%PDF-1.7 mocked content');
+  const handler = createGetDailyReportPdfHandler({
+    enqueueJob: async () => {
+      throw new Error('redis offline');
+    },
+    shouldEnqueue: () => true,
+    buildReport: async () => {
+      return { date: '2026-06-09' };
+    },
+    buildPdf: async () => pdfBuffer,
+  });
+
+  const req = {
+    query: { date: '2026-06-09' },
+    tenant: { companyId: '11111111-1111-4111-8111-111111111111' },
+    app: { locals: { pool: {} } },
+  };
+  const res = createMockRes();
+
+  await handler(req, res);
+
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.headers['Content-Type'], 'application/pdf');
+  assert.equal(res.body, pdfBuffer);
+});
+
 test('isValidDateParam validates YYYY-MM-DD dates strictly', () => {
   assert.equal(isValidDateParam('2026-06-09'), true);
   assert.equal(isValidDateParam('2026-02-30'), false);
   assert.equal(isValidDateParam('09-06-2026'), false);
 });
+

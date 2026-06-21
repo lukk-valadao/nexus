@@ -12,6 +12,42 @@ Não devemos criar uma arquitetura de astronauta no início, mas também não de
 
 O Nexus nasce simples, mas preparado para crescer.
 
+## Atualização da Fase 8.0
+
+O bot passou a ter uma fundação explícita de tenant antes da adoção de múltiplas sessões reais de WhatsApp.
+
+Estratégia atual:
+
+* `1 bot instance -> 1 companyId`
+* `COMPANY_ID` define o tenant operacional do processo
+* `BOT_INSTANCE_ID` identifica logicamente a instância do bot
+* sessão lógica e locks do roteador usam `companyId + botInstanceId + phone`
+
+Estratégias futuras documentadas:
+
+* `1 container/processo por tenant`, mantendo isolamento forte e lifecycle simples
+* gateway WhatsApp externo como alternativa para reduzir dependência de múltiplos Chromium/Puppeteer
+
+Decisão arquitetural desta fase:
+
+> Isolar contexto, sessão, loaders e chamadas internas por tenant antes de escalar runtime, QR Code ou containers.
+
+## Atualização da Fase 8.1
+
+O runtime do bot foi consolidado para reduzir ambiguidade operacional antes da multiplicação de instâncias reais.
+
+Estratégia atual:
+
+* `MessageRouter` tenant-aware é o runtime canônico do processo
+* `MessageHandler` legado permanece encapsulado apenas para compatibilidade e transição
+* autenticação e storage do `whatsapp-web.js` são segregados por `botInstanceId`
+* `COMPANY_ID` e `BOT_INSTANCE_ID` são requisitos de boot, com falha explícita se ausentes
+* `bot_status` e `sessions` passam a evoluir para modelo composto por `companyId + botInstanceId`
+
+Decisão arquitetural desta fase:
+
+> Consolidar um runtime único e confiável antes de escalar para múltiplos processos, QR Codes ou gateways externos.
+
 ---
 
 # 1. Arquitetura evolutiva

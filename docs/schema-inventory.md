@@ -150,3 +150,13 @@ Atualizacao registrada apos a Fase 4:
 - o contrato de upsert passou a depender de chaves compostas para `customers`, `sessions` e `leads`
 - a observabilidade de seguranca agora preserva `company_id`
 - permanecem como risco estrutural as tabelas e rotas de uso administrativo global que ainda não sao operacionais por tenant
+
+## Fase 7.2B - Otimização de Índices Multi-Tenant
+
+Atualização registrada após a Fase 7.2B:
+
+- Criados índices compostos em `appointments` para otimizar buscas do bot e dashboard filtrando por `company_id` combinado com `appointment_date`, `status`, `professional_id` e `phone_id` (customer).
+- Criados índices compostos em `leads` combinando `company_id` com data de salvamento (`salvo_em DESC`) e ocultação (`oculto`).
+- Criado índice composto em `appointment_financial_items` combinando `company_id` com `created_at DESC` para acelerar os fallbacks de agregação financeira.
+- Criados índices diretos em `company_id` para cadastros de negócios (`professionals`, `services` e `products`) para remover varreduras sequenciais (`Seq Scan`) cross-tenant nas listagens do painel administrativo.
+

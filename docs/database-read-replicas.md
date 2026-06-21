@@ -23,16 +23,16 @@ Ainda nao ha justificativa para implantar replica agora, mas ja existe justifica
 
 ## Diretriz aprovada
 
-### Agora
+### Fase 7.2B (Concluído)
 
-* um primary unico
-* otimizar query e indice antes de escalar topologia
+* **Otimização de Índices Multi-Tenant**: Aplicados índices compostos e específicos ordenados por data e status começando com `company_id` em tabelas críticas como `appointments` e `leads`. Isso permite que buscas por tenant reduzam varreduras sequenciais (`Seq Scan`) e maximizem a eficiência em leituras analíticas e operacionais no Primary antes de qualquer escalonamento de topologia.
 
 ### Futuro
 
 * writes seguem no primary
 * leituras pesadas migram para replica
 * relatorios passam a depender de jobs
+
 
 ## Consultas candidatas a replica
 

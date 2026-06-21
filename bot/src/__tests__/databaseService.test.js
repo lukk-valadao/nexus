@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-process.env.BOT_DEFAULT_COMPANY_ID = process.env.BOT_DEFAULT_COMPANY_ID || 'company-test';
+process.env.BOT_DEFAULT_COMPANY_ID = process.env.BOT_DEFAULT_COMPANY_ID || '11111111-1111-4111-8111-111111111111';
 
 const db = require('../services/DatabaseService');
 

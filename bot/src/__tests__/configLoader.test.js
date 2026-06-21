@@ -5,6 +5,8 @@ process.env.DB_PASSWORD = process.env.DB_PASSWORD || 'test-password';
 
 const ConfigLoader = require('../core/loader');
 const db = require('../services/DatabaseService');
+const TENANT_A = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+const TENANT_B = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 
 test('ConfigLoader separates cache by tenant and preserves tenant-specific merges', async () => {
   const loader = new ConfigLoader();
@@ -42,16 +44,16 @@ test('ConfigLoader separates cache by tenant and preserves tenant-specific merge
   };
 
   try {
-    const tenantA = await loader.loadAll({ companyId: 'tenant-a' });
-    const tenantB = await loader.loadAll({ companyId: 'tenant-b' });
-    const tenantASecondRead = await loader.loadAll({ companyId: 'tenant-a' });
+    const tenantA = await loader.loadAll({ companyId: TENANT_A });
+    const tenantB = await loader.loadAll({ companyId: TENANT_B });
+    const tenantASecondRead = await loader.loadAll({ companyId: TENANT_A });
 
-    assert.equal(tenantA.company.empresa.nome, 'Empresa tenant-a');
-    assert.equal(tenantB.company.empresa.nome, 'Empresa tenant-b');
-    assert.equal(tenantA.gallery.cortes[0].nome, 'Galeria tenant-a');
-    assert.equal(tenantASecondRead.company.empresa.nome, 'Empresa tenant-a');
-    assert.equal(calls.filter(([kind, id]) => kind === 'settings' && id === 'tenant-a').length, 1);
-    assert.equal(calls.filter(([kind, id]) => kind === 'settings' && id === 'tenant-b').length, 1);
+    assert.equal(tenantA.company.empresa.nome, `Empresa ${TENANT_A}`);
+    assert.equal(tenantB.company.empresa.nome, `Empresa ${TENANT_B}`);
+    assert.equal(tenantA.gallery.cortes[0].nome, `Galeria ${TENANT_A}`);
+    assert.equal(tenantASecondRead.company.empresa.nome, `Empresa ${TENANT_A}`);
+    assert.equal(calls.filter(([kind, id]) => kind === 'settings' && id === TENANT_A).length, 1);
+    assert.equal(calls.filter(([kind, id]) => kind === 'settings' && id === TENANT_B).length, 1);
   } finally {
     db.getSettings = originalGetSettings;
     db.getServices = originalGetServices;
@@ -80,13 +82,13 @@ test('ConfigLoader.clearCache invalidates only the targeted tenant cache entry',
   db.getProducts = async () => [];
 
   try {
-    const first = await loader.loadAll({ companyId: 'tenant-a' });
+    const first = await loader.loadAll({ companyId: TENANT_A });
     version = 2;
-    loader.clearCache('tenant-a');
-    const refreshed = await loader.loadAll({ companyId: 'tenant-a' });
+    loader.clearCache(TENANT_A);
+    const refreshed = await loader.loadAll({ companyId: TENANT_A });
 
-    assert.equal(first.company.empresa.nome, 'Empresa tenant-a v1');
-    assert.equal(refreshed.company.empresa.nome, 'Empresa tenant-a v2');
+    assert.equal(first.company.empresa.nome, `Empresa ${TENANT_A} v1`);
+    assert.equal(refreshed.company.empresa.nome, `Empresa ${TENANT_A} v2`);
   } finally {
     db.getSettings = originalGetSettings;
     db.getServices = originalGetServices;

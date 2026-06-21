@@ -175,7 +175,7 @@ class OnboardingFlow extends BaseFlow {
           phone_id: message.from,
           name: name,
           whatsapp: phone
-        });
+        }, context.tenant?.companyId || context.configs?.__tenant?.companyId || null);
       } catch (err) {
         console.error('[OnboardingFlow] Falha ao persistir cadastro mínimo do cliente:', err.message);
       }

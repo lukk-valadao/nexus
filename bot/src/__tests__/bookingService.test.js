@@ -3,9 +3,10 @@ const assert = require('node:assert/strict');
 
 const db = require('../services/DatabaseService');
 const BookingService = require('../services/BookingService');
+const TENANT_COMPANY_ID = '33333333-3333-4333-8333-333333333333';
 
 test('createBooking keeps primary customer name by default', async () => {
-  const service = new BookingService({});
+  const service = new BookingService({ __tenant: { companyId: TENANT_COMPANY_ID } });
   const originalCreateAppointment = db.createAppointment;
   const captured = [];
   db.createAppointment = async (payload) => {
@@ -32,7 +33,7 @@ test('createBooking keeps primary customer name by default', async () => {
 });
 
 test('createBooking supports third-party/dependent booking metadata', async () => {
-  const service = new BookingService({});
+  const service = new BookingService({ __tenant: { companyId: TENANT_COMPANY_ID } });
   const originalCreateAppointment = db.createAppointment;
   const captured = [];
   db.createAppointment = async (payload) => {
@@ -62,7 +63,7 @@ test('createBooking supports third-party/dependent booking metadata', async () =
 
 test('createBooking forwards tenant company_id to appointment creation', async () => {
   const service = new BookingService({
-    __tenant: { companyId: 'company-123' }
+    __tenant: { companyId: TENANT_COMPANY_ID }
   });
   const originalCreateAppointment = db.createAppointment;
   const captured = [];
@@ -84,5 +85,5 @@ test('createBooking forwards tenant company_id to appointment creation', async (
   }
 
   assert.equal(captured.length, 1);
-  assert.equal(captured[0].company_id, 'company-123');
+  assert.equal(captured[0].company_id, TENANT_COMPANY_ID);
 });

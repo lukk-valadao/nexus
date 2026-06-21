@@ -71,6 +71,7 @@ docs/security/
 - Criptografia AES-256-GCM disponivel para contexto de sessao.
 - Mitigacoes de SQL Injection aplicadas em queries parametrizadas e identificadores dinamicos.
 - Testes minimos criados para auth, validacao e prompt injection.
+- Security Hardening e Tenant Isolation do DB Explorer (`/api/db/*`) implementado e validado com testes automatizados (Fase 7.2A).
 
 ## Fases Futuras
 
@@ -107,6 +108,7 @@ docs/security/
 - [Security Audit Report](reports/security-audit-report.md)
 - [Antigravity Security Audit Report](reports/antigravity-security-audit-report.md)
 - [Tanto Faz Operational Validation Report](reports/tanto-faz-operational-validation-report.md)
+- [Relatório de Hardening de Segurança Multi-Tenant - Fase 7.2A](../../phase-7-2a-tenant-security-hardening-report.md)
 
 ### Arquitetura
 

@@ -9,14 +9,24 @@ class AvailabilityService {
     this.configs = configs;
   }
 
+  _requireCompanyId() {
+    const companyId = this.configs.__tenant?.companyId || this.configs.company?.company_id || null;
+    if (!companyId) {
+      const error = new Error('AvailabilityService requires explicit companyId in configs.__tenant.companyId.');
+      error.code = 'TENANT_CONTEXT_REQUIRED';
+      throw error;
+    }
+    return companyId;
+  }
+
   async getServices() {
     // Agora busca direto do banco de dados (tabela services)
-    return await db.getServices(true, this.configs.__tenant?.companyId || this.configs.company?.company_id || null);
+    return await db.getServices(true, this._requireCompanyId());
   }
 
   async getProfessionals() {
     // Agora busca direto do banco de dados (tabela professionals)
-    return await db.getProfessionals(true, this.configs.__tenant?.companyId || this.configs.company?.company_id || null);
+    return await db.getProfessionals(true, this._requireCompanyId());
   }
 
   getBookingRules() {
@@ -74,7 +84,7 @@ class AvailabilityService {
 
     const dateStr = date.toISOString().split('T')[0];
     const weekday = this.getWeekdayKey(date);
-    const companyId = this.configs.__tenant?.companyId || this.configs.company?.company_id || null;
+    const companyId = this._requireCompanyId();
     const appointments = await db.getAppointmentsByDateRange(dateStr, dateStr, { companyId });
     const blockedSlots = await db.getBlockedSlotsByDateRange(dateStr, dateStr, { companyId });
 

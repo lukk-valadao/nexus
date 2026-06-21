@@ -83,6 +83,43 @@ B) gateway WhatsApp externo
 
 Minha inclinação: gateway externo, porque o Nexus quer virar SaaS. Manter vários Puppeteers na VPS pode virar castelo de cartas: RAM, sessões, QR Code, queda de browser, volume, isolamento.
 
+Atualização após Fase 8.0 — Bot Multi-Tenant Foundation
+
+Estado implementado:
+
+* `BotTenantContext` central para resolver `companyId`, `botInstanceId`, timezone e branding
+* modo atual documentado: `1 bot instance -> 1 companyId`
+* sessão lógica do bot baseada em `companyId + botInstanceId + phone`
+* `SessionManager`, `MessageRouter`, `ConfigLoader`, `AvailabilityService` e `BookingService` exigem contexto de tenant
+* chamadas internas do bot para a API enviam `x-company-id`, `x-tenant-id`, `x-bot-instance-id` e header interno autenticado
+* logs operacionais do bot passaram a carregar `companyId` e mascaramento de telefone
+
+Próxima etapa recomendada — Fase 8.1
+
+* isolar completamente o runtime legado do `MessageHandler` por tenant
+* separar autenticação WhatsApp, storage e locks por `botInstanceId`
+* mover `bot_status` e demais estruturas de operação para modelo tenant-aware
+* preparar a virada para `1 container/processo por tenant`
+* avaliar alternativa de gateway WhatsApp externo para reduzir acoplamento com Puppeteer
+
+Atualização após Fase 8.1 — Bot Runtime Consolidation & WhatsApp Instance Isolation
+
+Estado implementado:
+
+* `MessageRouter` tenant-aware passa a ser o runtime canônico do bot
+* `MessageHandler` legado permanece apenas como compatibilidade endurecida, fora do caminho principal do processo
+* storage do `whatsapp-web.js` foi isolado por `botInstanceId`
+* `COMPANY_ID` e `BOT_INSTANCE_ID` passaram a ser obrigatórios para subir o bot
+* `BOT_SESSION_PATH`, `INTERNAL_API_KEY` e `API_BASE_URL` passaram a compor o contrato operacional do runtime
+* `bot_status` e `sessions` foram preparados para isolamento por `companyId` e `botInstanceId`
+
+Próxima etapa recomendada — Fase 8.2
+
+* concluir a migração operacional para `1 container/processo por tenant`
+* remover o runtime legado quando a cobertura observacional e de rollback estiver suficiente
+* conectar lifecycle de QR, readiness e health por instância ao painel operacional
+* decidir entre isolamento por processos próprios ou adoção de gateway WhatsApp externo
+
 Fase 6 — LGPD e Relacionamento
 
 Antes de campanhas.

@@ -131,7 +131,12 @@ CREATE TABLE public.bot_status (
     id integer NOT NULL,
     status text DEFAULT 'offline'::text,
     qr_code text,
-    last_update timestamp without time zone DEFAULT CURRENT_TIMESTAMP
+    last_update timestamp without time zone DEFAULT CURRENT_TIMESTAMP,
+    company_id uuid,
+    bot_instance_id character varying(120),
+    qr_required boolean DEFAULT false,
+    health character varying(30) DEFAULT 'unknown'::character varying,
+    last_seen timestamp without time zone DEFAULT CURRENT_TIMESTAMP
 );
 
 CREATE SEQUENCE public.bot_status_id_seq
@@ -342,6 +347,8 @@ CREATE TABLE public.services (
 
 CREATE TABLE public.sessions (
     phone_id character varying(50) NOT NULL,
+    company_id uuid,
+    bot_instance_id character varying(120) DEFAULT 'default'::character varying NOT NULL,
     nome character varying(100),
     etapa character varying(50) DEFAULT 'inicio'::character varying,
     fluxo_atual character varying(50),
@@ -406,7 +413,7 @@ ALTER TABLE ONLY public.requests ALTER COLUMN id SET DEFAULT nextval('public.req
 
 ALTER TABLE ONLY public.settings ALTER COLUMN id SET DEFAULT nextval('public.settings_id_seq'::regclass);
 
-INSERT INTO public.bot_status (id, status, qr_code) VALUES (1, 'offline', NULL);
+INSERT INTO public.bot_status (id, status, qr_code, company_id, bot_instance_id, qr_required, health) VALUES (1, 'offline', NULL, NULL, NULL, false, 'unknown');
 
 INSERT INTO public.companies (id, name, slug, active, metadata, created_at, updated_at) VALUES ('83c30ebc-3cca-456c-bf03-7c18aeb34a55', 'Barbearia Estilo & Navalha', 'unidade-principal', true, '{}', '2026-04-17 13:44:25.401719', '2026-04-17 13:44:25.401719');
 
@@ -492,6 +499,9 @@ ALTER TABLE ONLY public.blocked_slots
 ALTER TABLE ONLY public.bot_status
     ADD CONSTRAINT bot_status_pkey PRIMARY KEY (id);
 
+ALTER TABLE ONLY public.bot_status
+    ADD CONSTRAINT bot_status_company_instance_key UNIQUE (company_id, bot_instance_id);
+
 ALTER TABLE ONLY public.companies
     ADD CONSTRAINT companies_pkey PRIMARY KEY (id);
 
@@ -535,7 +545,7 @@ ALTER TABLE ONLY public.services
     ADD CONSTRAINT services_pkey PRIMARY KEY (id);
 
 ALTER TABLE ONLY public.sessions
-    ADD CONSTRAINT sessions_pkey PRIMARY KEY (phone_id);
+    ADD CONSTRAINT sessions_pkey PRIMARY KEY (phone_id, company_id, bot_instance_id);
 
 ALTER TABLE ONLY public.settings
     ADD CONSTRAINT settings_category_key_key UNIQUE (category, key);

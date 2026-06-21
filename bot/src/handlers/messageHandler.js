@@ -9,12 +9,14 @@ const { MessageMedia } = require('whatsapp-web.js');
 const axios = require('axios');
 const crypto = require('crypto');
 const { PromptGuard } = require('../security/promptGuard');
+const { BotTenantContext, maskPhone } = require('../tenant/BotTenantContext');
 
 class MessageHandler {
   constructor(loader, configs) {
     this.loader = loader;
     this.configs = configs;
     this.estados = {};
+    this.tenantContext = new BotTenantContext({ loader });
     this.REPORTS_DIR = path.join(__dirname, '../../reports');
 
     // Configuração para notificações no Dashboard
@@ -63,7 +65,15 @@ class MessageHandler {
   async _notifyDashboard(type, data = {}) {
     try {
       if (!this.API_KEY) return;
-      await axios.post(this.API_INTERNAL_URL, { type, data }, {
+      const tenant = await this.tenantContext.create({ configs: this.configs });
+      await axios.post(this.API_INTERNAL_URL, {
+        type,
+        data: {
+          ...data,
+          companyId: tenant.companyId,
+          botInstanceId: tenant.botInstanceId,
+        }
+      }, {
         headers: { 'x-api-key': this.API_KEY },
         timeout: 2000 // Timeout curto para não travar o bot
       });
@@ -317,57 +327,84 @@ class MessageHandler {
     });
   }
 
+  _getCurrentCompanyId() {
+    return this.tenantContext.resolveCompanyId({
+      companyId: this.configs?.__tenant?.companyId || this.configs?.company?.company_id || null,
+    });
+  }
+
+  _buildStateKey(userId) {
+    return this.tenantContext.buildSessionKey({
+      companyId: this._getCurrentCompanyId(),
+      phone: userId,
+    });
+  }
+
   getEstado(userId) {
-    if (!this.estados[userId]) {
-      this.estados[userId] = {
+    const stateKey = this._buildStateKey(userId);
+    if (!this.estados[stateKey]) {
+      this.estados[stateKey] = {
         nome: null, etapa: 'inicio', fluxo_atual: null, passo_atual: 0, contexto: {},
         aguardando_validacao: null, historico: [], contador_fallback: 0,
-        servico_selecionado: null, protocolo_atual: null
+        servico_selecionado: null, protocolo_atual: null,
+        __tenant: {
+          companyId: this._getCurrentCompanyId(),
+          sessionKey: stateKey,
+        }
       };
     }
-    return this.estados[userId];
+    return this.estados[stateKey];
   }
 
   async carregarEstado(userId) {
-    const session = await db.getSession(userId);
+    const companyId = this._getCurrentCompanyId();
+    const stateKey = this._buildStateKey(userId);
+    const session = await db.getSession(userId, companyId, this.tenantContext.resolveBotInstanceId({ companyId }));
 
     const isNomeValido = (nome) => this._isValidCustomerName(nome);
 
     if (!session) {
       // 👤 Tenta recuperar dados do cadastro (Clientes registrados)
-      const customer = await db.getCustomer(userId);
+      const customer = await db.getCustomer(userId, companyId);
       if (customer && isNomeValido(customer.name)) {
-        this.estados[userId] = {
+        this.estados[stateKey] = {
           ...this.getEstado(userId),
           nome: customer.name.split(' ')[0], // Usa o primeiro nome para a sessão
           etapa: 'quick_confirm_service', // Entrada rápida para cliente já cadastrado
           contexto: { quick_entry_enabled: true }
         };
-        return this.estados[userId];
+        return this.estados[stateKey];
       }
 
       // Se o cliente existe mas o nome for inválido, apenas iniciamos do zero no inicio
       // 🔥 RESET MANUAL: Se o dado foi apagado do banco de dados (ex: via Dashboard),
       // limpamos também a memória RAM do robô para que ele "esqueça" o usuário.
-      if (this.estados[userId]) {
-        console.log(`[SESSION RESET] Limpando memória RAM para o usuário: ${userId}`);
-        delete this.estados[userId];
+      if (this.estados[stateKey]) {
+        console.log(`[SESSION RESET] Limpando memória RAM para o usuário`, {
+          companyId,
+          phoneMasked: maskPhone(userId),
+        });
+        delete this.estados[stateKey];
       }
       return this.getEstado(userId);
     }
 
-    this.estados[userId] = {
+    this.estados[stateKey] = {
       ...this.getEstado(userId),
       ...session,
-      contexto: typeof session.contexto === 'string' ? JSON.parse(session.contexto) : (session.contexto || {})
+      contexto: typeof session.contexto === 'string' ? JSON.parse(session.contexto) : (session.contexto || {}),
+      __tenant: {
+        companyId,
+        sessionKey: stateKey,
+      }
     };
 
     // Força a coleta do nome se a sessão atual tiver um nome genérico
-    if (!isNomeValido(this.estados[userId].nome) && !['inicio', 'coletar_nome'].includes(this.estados[userId].etapa)) {
-      this.estados[userId].etapa = 'inicio';
+    if (!isNomeValido(this.estados[stateKey].nome) && !['inicio', 'coletar_nome'].includes(this.estados[stateKey].etapa)) {
+      this.estados[stateKey].etapa = 'inicio';
     }
 
-    return this.estados[userId];
+    return this.estados[stateKey];
   }
 
   _isValidCustomerName(nome) {
@@ -381,7 +418,12 @@ class MessageHandler {
 
   async salvarEstado(userId) {
     const estado = this.getEstado(userId);
-    await db.saveSession(userId, estado);
+    await db.saveSession(
+      userId,
+      estado,
+      this._getCurrentCompanyId(),
+      this.tenantContext.resolveBotInstanceId({ companyId: this._getCurrentCompanyId() })
+    );
   }
 
   registrarHistorico(userId, autor, mensagem) {
@@ -777,6 +819,7 @@ class MessageHandler {
   }
 
   async _startBookingFlow(client, chatId, estado) {
+    const companyId = this._getCurrentCompanyId();
     const rules = this.configs.company?.booking_rules || {};
     const limitCheck = await this.bookingService.canUserCreateBooking(chatId);
 
@@ -784,7 +827,7 @@ class MessageHandler {
       return this._send(client, chatId, `Você já possui ${limitCheck.activeBookings} agendamento(s) ativo(s). Para seguir, fale com um atendente e ajuste um dos horários primeiro.`);
     }
 
-    const customerCheck = await db.getCustomer(chatId);
+    const customerCheck = await db.getCustomer(chatId, companyId);
     if (customerCheck && customerCheck.blocked_from_booking) {
       estado.etapa = 'menu';
       return this._send(client, chatId, "🚫 *Acesso Bloqueado*\n\nVocê atingiu o limite de cancelamentos em cima da hora e está temporariamente bloqueado para novos agendamentos.\n\nPor favor, chame nosso atendimento pelo menu caso precise regularizar.");
@@ -1002,7 +1045,7 @@ class MessageHandler {
 
     try {
       // 👤 VERIFICA SE É O PRIMEIRO AGENDAMENTO (REGISTRO TARDIO)
-      const customer = await db.getCustomer(msg.from);
+      const customer = await db.getCustomer(msg.from, this._getCurrentCompanyId());
       if (!customer) {
         estado.fluxo_atual = 'registro_pos_agendamento';
         estado.passo_atual = 1; // 1: Confirmar Nome, 2: WhatsApp, 3: Senha
@@ -1077,7 +1120,7 @@ class MessageHandler {
           phone_id: msg.from,
           name: estado.nome,
           password_hash: this._hashPassword(password)
-        });
+        }, this._getCurrentCompanyId());
 
         await this._send(client, msg.from, '✅ Cadastro realizado com sucesso! Agora vamos seguir com o seu agendamento.');
 
@@ -1120,7 +1163,10 @@ class MessageHandler {
         }
         
         if (possiblePhone && possiblePhone.length >= 10) {
-           const owner = await db.findPhoneOwner(possiblePhone, { excludeCustomerPhoneId: msg.from });
+           const owner = await db.findPhoneOwner(possiblePhone, {
+             excludeCustomerPhoneId: msg.from,
+             companyId: this._getCurrentCompanyId(),
+           });
            if (!owner) {
              estado.contexto.telefone_sugerido = possiblePhone;
              return this._send(client, msg.from, `Perfeito! Vejo que seu WhatsApp é *${this._formatarTelefone(possiblePhone)}*.\n\nPodemos manter este número para contato?\n\n1 - Sim\n2 - Não, informar outro`);
@@ -1147,7 +1193,10 @@ class MessageHandler {
         }
         
         if (possiblePhone && possiblePhone.length >= 10) {
-           const owner = await db.findPhoneOwner(possiblePhone, { excludeCustomerPhoneId: msg.from });
+           const owner = await db.findPhoneOwner(possiblePhone, {
+             excludeCustomerPhoneId: msg.from,
+             companyId: this._getCurrentCompanyId(),
+           });
            if (!owner) {
              estado.contexto.telefone_sugerido = possiblePhone;
              return this._send(client, msg.from, `Feito, *${estado.nome}*! Vejo que seu WhatsApp é *${this._formatarTelefone(possiblePhone)}*.\n\nPodemos manter este número para contato?\n\n1 - Sim\n2 - Não, informar outro`);
@@ -1177,7 +1226,10 @@ class MessageHandler {
         return this._send(client, msg.from, `Número inválido. 😅 Por favor, envie seu WhatsApp com DDD (apenas números):`);
       }
       const normalizedPhone = this._extrairNumero(texto);
-      const owner = await db.findPhoneOwner(normalizedPhone, { excludeCustomerPhoneId: msg.from });
+      const owner = await db.findPhoneOwner(normalizedPhone, {
+        excludeCustomerPhoneId: msg.from,
+        companyId: this._getCurrentCompanyId(),
+      });
       if (owner) {
         return this._send(client, msg.from, `Esse número já pertence a outro cadastro. Por segurança, envie *outro WhatsApp* com DDD:`);
       }
@@ -1209,7 +1261,7 @@ class MessageHandler {
         whatsapp: estado.contexto.registro_whatsapp,
         password_hash: this._hashPassword(password),
         metadata: { whatsapp_confirmado: estado.contexto.registro_whatsapp }
-      });
+      }, this._getCurrentCompanyId());
 
       // 2. Cria o agendamento
       await this.bookingService.createBooking({
@@ -1781,7 +1833,7 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
     if (msg.fromMe || !msg.body || msg.from.endsWith('@g.us')) return;
 
     if (!this.filas_processamento) this.filas_processamento = {};
-    const userId = msg.from;
+    const userId = this._buildStateKey(msg.from);
 
     if (!this.filas_processamento[userId]) {
       this.filas_processamento[userId] = Promise.resolve();
@@ -1791,7 +1843,7 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
     const task = async () => {
       try {
         await this._processInternal(msg, client);
-        await this.salvarEstado(userId);
+        await this.salvarEstado(msg.from);
       } catch (e) {
         console.error(`❌ Erro no processamento sequencial para ${userId}:`, e);
       }
@@ -1809,13 +1861,16 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
     const agora = Date.now();
     if (!this.ultimorecarregamento || agora - this.ultimorecarregamento > 5 * 60 * 1000) {
       try {
-        const novasConfigs = await this.loader.loadAll();
+        const novasConfigs = await this.loader.loadAll({ companyId: this._getCurrentCompanyId() });
         if (novasConfigs && Object.keys(novasConfigs).length > 0) {
           this.configs = novasConfigs;
           this.availabilityService.updateConfigs(novasConfigs);
           this.bookingService.updateConfigs(novasConfigs);
           this.ultimorecarregamento = agora;
-          console.log(`♻️ Configurações recarregadas automaticamente para: ${msg.from}`);
+          console.log(`♻️ Configurações recarregadas automaticamente`, {
+            companyId: this._getCurrentCompanyId(),
+            phoneMasked: maskPhone(msg.from),
+          });
         }
       } catch (e) {
         console.warn('⚠️ Falha ao recarregar configurações dinâmicas:', e.message);
@@ -1835,11 +1890,6 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
     const estado = await this.carregarEstado(msg.from);
     estado._userId = msg.from; // Armazena userId para uso interno (ex: _tryAI)
     const vars = this._getBaseVars(estado);
-    const currentCompanyId = this.configs?.__tenant?.companyId || this.configs?.company?.company_id || null;
-    if (db?.currentTenantCompanyId !== undefined) {
-      db.currentTenantCompanyId = currentCompanyId;
-    }
-
     this.registrarHistorico(msg.from, 'cliente', texto);
     this.atualizarMetrica('total_mensagens');
     if (++this.contadorMetricas >= 10) { this.salvarMetricas(); this.contadorMetricas = 0; }
@@ -1876,7 +1926,7 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
         return regex.test(textoNorm);
       });
       if (isGreeting) {
-        const customer = await db.getCustomer(msg.from);
+        const customer = await db.getCustomer(msg.from, this._getCurrentCompanyId());
         if (customer && this._isValidCustomerName(customer.name)) {
           estado.nome = customer.name.split(' ')[0];
           estado.etapa = 'quick_confirm_service';
@@ -1914,7 +1964,7 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
       estado.contador_fallback = 0;
       
       if (isObject && respConv.acao === 'mostrar_menu') {
-         const customer = await db.getCustomer(msg.from);
+         const customer = await db.getCustomer(msg.from, this._getCurrentCompanyId());
          const shouldShowQuickEntry = (
           estado.etapa === 'menu' &&
           !estado.fluxo_atual &&
@@ -2540,7 +2590,7 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
         estado.etapa = 'menu';
         return this._enviarMenu(client, msg.from, estado);
       }
-      const customer = await db.getCustomer(msg.from);
+      const customer = await db.getCustomer(msg.from, this._getCurrentCompanyId());
       const pwInput = texto.trim();
       const pwHash = this._hashPassword(pwInput);
       if (!customer || (customer.password_hash !== pwInput && customer.password_hash !== pwHash)) {
@@ -2606,7 +2656,7 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
       }
       if (texto.length < 3) return this._send(client, msg.from, "O nome deve ter pelo menos 3 caracteres.");
       try {
-        await db.updateCustomerData(msg.from, { name: texto });
+        await db.updateCustomerData(msg.from, { name: texto }, this._getCurrentCompanyId());
         estado.nome = texto.split(' ')[0];
         await this._send(client, msg.from, "✅ Nome atualizado com sucesso!");
         estado.etapa = 'area_cliente_dados';
@@ -2624,7 +2674,7 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
       const novoTel = texto.replace(/\D/g, '');
       if (novoTel.length < 10) return this._send(client, msg.from, "Número inválido. Use o formato DDD + Número.");
       try {
-        await db.updateCustomerData(msg.from, { whatsapp: novoTel });
+        await db.updateCustomerData(msg.from, { whatsapp: novoTel }, this._getCurrentCompanyId());
         await this._send(client, msg.from, "✅ Número do WhatsApp atualizado com sucesso! 😉");
         estado.etapa = 'area_cliente_dados';
         return this._handleMeusDados(client, msg.from, estado);
@@ -2641,7 +2691,7 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
         estado.etapa = 'area_cliente_dados';
         return this._handleMeusDados(client, msg.from, estado);
       }
-      const customer = await db.getCustomer(msg.from);
+      const customer = await db.getCustomer(msg.from, this._getCurrentCompanyId());
       const pwInput = texto.trim();
       const pwHash = this._hashPassword(pwInput);
       if (customer.password_hash !== pwInput && customer.password_hash !== pwHash) {
@@ -2671,7 +2721,7 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
         return this._send(client, msg.from, "❌ Os PINs não coincidem. Digite o novo PIN novamente:");
       }
       try {
-        await db.updateCustomerData(msg.from, { password_hash: this._hashPassword(texto) });
+        await db.updateCustomerData(msg.from, { password_hash: this._hashPassword(texto) }, this._getCurrentCompanyId());
         delete estado.contexto.nova_senha_tmp;
         await this._send(client, msg.from, "✅ PIN alterado com sucesso!");
         estado.etapa = 'area_cliente_dados';
@@ -2715,19 +2765,19 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
           let totalFaltas = 0;
 
           if (diffHours >= 0 && diffHours <= 1) { // Menos de 1h antes (ou até na hora exata)
-             const customer = await db.getCustomer(msg.from);
+             const customer = await db.getCustomer(msg.from, this._getCurrentCompanyId());
              if (customer) {
                 totalFaltas = (customer.late_cancellations || 0) + 1;
                 isBlockedNow = totalFaltas >= 3;
                 await db.updateCustomerData(msg.from, { 
                    late_cancellations: totalFaltas, 
                    blocked_from_booking: isBlockedNow 
-                });
+                }, this._getCurrentCompanyId());
                 emitStrike = true;
              }
           }
 
-          await db.cancelAppointment(appointment.id, 'cliente');
+          await db.cancelAppointment(appointment.id, 'cliente', this._getCurrentCompanyId());
           
           if (emitStrike) {
              if (isBlockedNow) {
@@ -2965,7 +3015,7 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
       }
 
       if (num === '7' || action === 'area_cliente' || itemMenu?.node === 'area_cliente') {
-        const customer = await db.getCustomer(msg.from);
+        const customer = await db.getCustomer(msg.from, this._getCurrentCompanyId());
         if (!customer || !customer.password_hash) {
            return this._send(client, msg.from, "❌ A Área do Cliente é exclusiva. Você precisa ter um cadastro e uma *senha*. Siga pelo menu principal para realizar seu primeiro agendamento e nós criaremos seu cadastro no processo, junto com a senha!");
         }
@@ -3082,7 +3132,7 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
   }
 
   async _handleMeusAgendamentos(client, chatId, estado) {
-    const appointments = await db.getUserActiveAppointments(chatId);
+    const appointments = await db.getUserActiveAppointments(chatId, this._getCurrentCompanyId());
     estado.contexto.lista_agendamentos = appointments;
 
     if (appointments.length === 0) {
@@ -3114,7 +3164,7 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
   }
 
   async _handleMeusDados(client, chatId, estado) {
-    const customer = await db.getCustomer(chatId);
+    const customer = await db.getCustomer(chatId, this._getCurrentCompanyId());
     if (!customer) {
       // Reverte o estado para o submenu principal para evitar vazamento de lógica de edição
       estado.etapa = 'aguardando_area_cliente_submenu';

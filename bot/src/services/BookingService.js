@@ -14,7 +14,13 @@ class BookingService {
   }
 
   _resolveCompanyId() {
-    return this.configs.__tenant?.companyId || this.configs.company?.company_id || null;
+    const companyId = this.configs.__tenant?.companyId || this.configs.company?.company_id || null;
+    if (!companyId) {
+      const error = new Error('BookingService requires explicit companyId in configs.__tenant.companyId.');
+      error.code = 'TENANT_CONTEXT_REQUIRED';
+      throw error;
+    }
+    return companyId;
   }
 
   async canUserCreateBooking(phoneId) {

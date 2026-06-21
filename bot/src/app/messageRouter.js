@@ -8,6 +8,8 @@ const MessagePipeline = require('./messagePipeline');
 const { ProtectedStages } = require('../state/stateTypes');
 const CommandHandler = require('../commands/commandHandler');
 const NotificationBridge = require('../services/NotificationBridge');
+const db = require('../services/DatabaseService');
+const { BotTenantContext } = require('../tenant/BotTenantContext');
 
 class MessageRouter {
   /**
@@ -16,13 +18,16 @@ class MessageRouter {
    * @param {PromptGuardWrapper} promptGuard
    * @param {NotificationBridge} [notificationBridge]
    */
-  constructor(sessionManager, stateMachine, promptGuard, notificationBridge) {
+  constructor(sessionManager, stateMachine, promptGuard, notificationBridge, options = {}) {
     this.sessionManager = sessionManager;
     this.stateMachine = stateMachine;
     this.promptGuard = promptGuard;
     this.notificationBridge = notificationBridge || new NotificationBridge();
     this.commandHandler = new CommandHandler(this.notificationBridge);
     this.filas_processamento = new Map();
+    this.loader = options.loader || null;
+    this.tenantContext = options.tenantContext || new BotTenantContext({ loader: this.loader });
+    this.dbService = options.dbService || sessionManager?.dbService || db;
   }
 
   /**
@@ -33,7 +38,8 @@ class MessageRouter {
    */
   async process(msg, client) {
     if (!msg || !msg.from) return;
-    const userId = msg.from;
+    const tenant = await this.tenantContext.create({ phone: msg.from });
+    const userId = tenant.sessionKey;
 
     // Garante que o processamento para este usuário seja sequencial (anti race conditions)
     if (!this.filas_processamento.has(userId)) {
@@ -42,7 +48,7 @@ class MessageRouter {
 
     const task = async () => {
       try {
-        return await this._executePipeline(msg, client);
+        return await this._executePipeline(msg, client, tenant);
       } catch (err) {
         console.error(`[MessageRouter] Erro ao processar mensagem do usuário ${userId}:`, err);
         throw err;
@@ -59,8 +65,11 @@ class MessageRouter {
    * Monta e executa a pipeline de processamento para a mensagem.
    * @private
    */
-  async _executePipeline(msg, client) {
+  async _executePipeline(msg, client, tenant) {
     const pipeline = new MessagePipeline();
+    const configs = tenant.configs || (this.loader
+      ? await this.loader.loadAll({ companyId: tenant.companyId })
+      : { __tenant: { companyId: tenant.companyId, source: 'router-runtime' } });
     const context = {
       message: {
         body: msg.body || '',
@@ -71,6 +80,11 @@ class MessageRouter {
       sessionManager: this.sessionManager,
       stateMachine: this.stateMachine,
       promptGuard: this.promptGuard,
+      tenant,
+      configs,
+      services: {
+        db: this.dbService,
+      },
       session: null,
       response: null
     };
@@ -98,9 +112,17 @@ class MessageRouter {
 
     // 3. Middleware de Carregamento e Persistência de Sessão
     pipeline.use(async (ctx, next) => {
-      ctx.session = await ctx.sessionManager.loadSession(ctx.message.from);
+      ctx.session = await ctx.sessionManager.loadSession({
+        phone: ctx.message.from,
+        companyId: ctx.tenant.companyId,
+        botInstanceId: ctx.tenant.botInstanceId,
+      });
       const res = await next();
-      await ctx.sessionManager.saveSession(ctx.message.from, ctx.session);
+      await ctx.sessionManager.saveSession({
+        phone: ctx.message.from,
+        companyId: ctx.tenant.companyId,
+        botInstanceId: ctx.tenant.botInstanceId,
+      }, ctx.session);
       return res || ctx.response;
     });
 
@@ -113,7 +135,10 @@ class MessageRouter {
     pipeline.use(async (ctx, next) => {
       ctx.response = await ctx.stateMachine.dispatch(ctx.session, ctx.message, {
         client: ctx.client,
-        promptGuard: ctx.promptGuard
+        promptGuard: ctx.promptGuard,
+        configs: ctx.configs,
+        services: ctx.services,
+        tenant: ctx.tenant,
       });
       return await next();
     });

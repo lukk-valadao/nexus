@@ -10,6 +10,14 @@ const {
   NOTIFICATION_DISPATCH_QUEUE_NAME,
   processNotificationDispatchJob,
 } = require('./notificationJobs');
+const {
+  DOCUMENT_EXPORT_QUEUE_NAME,
+  processDocumentExportJob,
+} = require('./documentExportJobs');
+const {
+  METRICS_AGGREGATE_QUEUE_NAME,
+  processMetricsAggregateJob,
+} = require('./metricsAggregateJobs');
 const { createRedisClient } = require('./redisConnection');
 const { ProfessionalAppointmentNotificationService } = require('../services/ProfessionalAppointmentNotificationService');
 
@@ -40,7 +48,7 @@ async function main() {
   });
 
   console.log('[WORKER] Starting Nexus worker', {
-    queues: [DAILY_REPORT_QUEUE_NAME, NOTIFICATION_DISPATCH_QUEUE_NAME],
+    queues: [DAILY_REPORT_QUEUE_NAME, NOTIFICATION_DISPATCH_QUEUE_NAME, DOCUMENT_EXPORT_QUEUE_NAME, METRICS_AGGREGATE_QUEUE_NAME],
     redis: process.env.REDIS_URL || `${process.env.REDIS_HOST || 'redis'}:${process.env.REDIS_PORT || 6379}`,
     apiPort: port,
   });
@@ -102,10 +110,41 @@ async function main() {
     }
   );
 
+  const documentExportWorker = new Worker(
+    DOCUMENT_EXPORT_QUEUE_NAME,
+    async (job) => processDocumentExportJob({
+      job,
+      pool,
+      logger: console,
+    }),
+    {
+      connection,
+      prefix: process.env.BULLMQ_PREFIX || 'nexus',
+      concurrency: Number(process.env.JOBS_CONCURRENCY || 1),
+    }
+  );
+
+  const metricsAggregateWorker = new Worker(
+    METRICS_AGGREGATE_QUEUE_NAME,
+    async (job) => processMetricsAggregateJob({
+      job,
+      pool,
+      logger: console,
+    }),
+    {
+      connection,
+      prefix: process.env.BULLMQ_PREFIX || 'nexus',
+      concurrency: Number(process.env.JOBS_CONCURRENCY || 1),
+    }
+  );
+
   const workers = [
     { instance: worker, queueName: DAILY_REPORT_QUEUE_NAME },
     { instance: notificationWorker, queueName: NOTIFICATION_DISPATCH_QUEUE_NAME },
+    { instance: documentExportWorker, queueName: DOCUMENT_EXPORT_QUEUE_NAME },
+    { instance: metricsAggregateWorker, queueName: METRICS_AGGREGATE_QUEUE_NAME },
   ];
+
 
   for (const { instance: currentWorker, queueName } of workers) {
     currentWorker.on('ready', () => {

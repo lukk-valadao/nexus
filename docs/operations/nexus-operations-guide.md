@@ -60,6 +60,14 @@ appointment_financial_items
 notifications
 configurações
 
+Conexões e Roteamento (Fase 7.3):
+O sistema está preparado para segregação lógica de leitura e escrita através das seguintes variáveis opcionais:
+- DATABASE_URL: URL padrão de conexão.
+- DATABASE_READ_URL: Se definida, direciona leituras analíticas/estatísticas para esta instância (ex: read replica).
+- DATABASE_WRITE_URL: Se definida, direciona escritas/mutações para esta instância (ex: primary node).
+- DB_DEBUG: Define se as queries de leitura/escrita serão logadas no console em formato de debug (padrão 'true' em development).
+
+
 Ambientes
 Desenvolvimento Local
 Maquina:
@@ -134,6 +142,29 @@ Reinicia Banco.
 Executa migrations.
 
 Operação do Bot
+Modo atual do bot multi-tenant:
+* `1 bot instance -> 1 companyId`
+* obrigatorio configurar `COMPANY_ID` com UUID valido
+* `BOT_INSTANCE_ID` identifica a instancia logica do bot
+* `MessageRouter` tenant-aware e o runtime canônico do processo
+* sessao logica, fila e estado conversacional usam `companyId + botInstanceId + phone`
+* autenticacao e storage do WhatsApp usam diretório isolado por `botInstanceId`
+
+Variaveis de ambiente operacionais do bot:
+* `COMPANY_ID`: tenant operacional do processo atual
+* `BOT_INSTANCE_ID`: identificador logico do bot para logs e chamadas internas
+* `BOT_SESSION_PATH`: diretório persistente da sessao WhatsApp da instancia
+* `INTERNAL_API_KEY`: autenticacao interna preferencial entre bot e API
+* `ADMIN_API_KEY`: compatibilidade com ambientes legados
+* `API_BASE_URL`: URL interna da API
+* `SESSION_ENCRYPTION_KEY`: opcional, mas recomendado para proteger contexto de sessao
+
+Regras de operacao:
+* nao compartilhar um mesmo processo de bot entre tenants sem resolver `COMPANY_ID`
+* nao aceitar tenant vindo do usuario final
+* chamadas internas devem trafegar `x-company-id`, `x-tenant-id`, `x-bot-instance-id` e header interno autenticado
+* logs devem mascarar telefone sempre que possivel
+
 Cliente novo
 Fluxo:
 Cliente → Cadastro → Menu → Agendamento
@@ -161,6 +192,14 @@ Appointment Notification Service
 Bot
 ↓
 WhatsApp do profissional
+
+Diagnostico rapido do bot tenant-aware:
+* confirmar `COMPANY_ID` e `BOT_INSTANCE_ID` no container
+* confirmar `BOT_SESSION_PATH` apontando para storage exclusivo da instancia
+* confirmar que o `company_id` das sessoes e clientes no banco corresponde ao tenant esperado
+* confirmar que o `bot_instance_id` em `sessions` e `bot_status` corresponde ao processo
+* validar que o bot usa a mesma empresa nas configuracoes carregadas e nas chamadas internas para a API
+* para testes automatizados do bot, usar `docker compose run --rm bot npm test`
 
 Relatórios
 Diário

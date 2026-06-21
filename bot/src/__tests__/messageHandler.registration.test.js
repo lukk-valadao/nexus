@@ -3,12 +3,13 @@ const assert = require('node:assert/strict');
 
 const MessageHandler = require('../handlers/messageHandler');
 const db = require('../services/DatabaseService');
+const TENANT_COMPANY_ID = '33333333-3333-4333-8333-333333333333';
 
 test('finalizeBookingWithRegistration clears the PIN state after a technical failure', async () => {
   const handler = new MessageHandler(
     { loadAll: async () => ({}) },
     {
-      __tenant: { companyId: 'company-123' },
+      __tenant: { companyId: TENANT_COMPANY_ID },
       company: {},
       services: {},
       messages: {},
@@ -80,7 +81,7 @@ test('sair during registration PIN flow clears booking context and does not reop
   const handler = new MessageHandler(
     { loadAll: async () => ({}) },
     {
-      __tenant: { companyId: 'company-123' },
+      __tenant: { companyId: TENANT_COMPANY_ID },
       company: {},
       services: {},
       messages: {},

@@ -116,4 +116,3 @@ Então a Fase 4 correta seria:
 garantir que toda query relevante filtre por req.tenant.companyId, sem aceitar company_id externo como fonte de verdade, cobrindo leituras, escritas, updates, deletes, relatórios e joins.
 
 O ponto-chave: não basta a rota ter req.tenant; as queries precisam usar esse tenant em todos os SQLs. Essa é a fase onde a muralha encosta no banco.
-analise

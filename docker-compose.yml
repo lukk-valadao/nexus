@@ -69,7 +69,7 @@ services:
       dockerfile: Dockerfile
     restart: always
     volumes:
-      - ./bot/.nexus_wwebjs_auth:/app/.nexus_wwebjs_auth 
+      - ./bot/.sessions:/app/.sessions
       - /etc/machine-id:/etc/machine-id:ro
       - /etc/machine-id:/var/lib/dbus/machine-id:ro
       - ./bot/config:/app/config
@@ -81,6 +81,12 @@ services:
       - ./packages:/packages:ro
     env_file:
       - .env.bot
+    environment:
+      - COMPANY_ID=${COMPANY_ID:-83c30ebc-3cca-456c-bf03-7c18aeb34a55}
+      - BOT_INSTANCE_ID=${BOT_INSTANCE_ID:-bot-primary}
+      - BOT_SESSION_PATH=${BOT_SESSION_PATH:-/app/.sessions/bot-primary}
+      - INTERNAL_API_KEY=${INTERNAL_API_KEY:-dev-admin-key}
+      - API_BASE_URL=${API_BASE_URL:-http://api:3001}
     depends_on:
       db:
         condition: service_healthy

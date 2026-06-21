@@ -28,7 +28,7 @@ async function main() {
       status: 'ok',
       database: 'ok',
       redis: redisResponse,
-      queue: 'reports.daily',
+      queues: ['reports.daily', 'notifications.dispatch', 'exports.documents', 'metrics.aggregate'],
     }));
   } finally {
     await client.end();

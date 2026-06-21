@@ -62,6 +62,8 @@ const createGetDailyReportPdfHandler = ({
   buildReport = buildDailyReport,
   buildPdf = buildDailyReportPdf,
   getCurrentDate = getSaoPauloCurrentDate,
+  enqueueJob = null,
+  shouldEnqueue = () => false,
 } = {}) => {
   return async function getDailyReportPdfHandler(req, res) {
     const companyId = requireTenantContext(req, res);
@@ -74,6 +76,43 @@ const createGetDailyReportPdfHandler = ({
       return res.status(400).json({
         error: 'Invalid date format. Use YYYY-MM-DD.',
       });
+    }
+
+    if (shouldEnqueue({ req, companyId, date }) && !isValidUuid(companyId)) {
+      return res.status(400).json({
+        error: 'companyId must be a valid UUID for async jobs.',
+      });
+    }
+
+    const requestId = req.requestId || req.headers?.['x-request-id'] || null;
+    const requestedBy = req.user?.id || req.user?.username || req.auth?.source || null;
+
+    if (shouldEnqueue({ req, companyId, date }) && typeof enqueueJob === 'function') {
+      try {
+        const result = await enqueueJob({
+          pool: req.app.locals.pool,
+          companyId,
+          exportType: 'daily_report',
+          reference: date,
+          requestedBy,
+          requestId,
+        });
+
+        return res.status(202).json({
+          success: true,
+          status: 'queued',
+          message: 'Document export queued successfully.',
+          jobId: result.jobId,
+          queueName: result.queueName,
+        });
+      } catch (queueError) {
+        console.warn('[JOB] Failed to enqueue daily report PDF, falling back to sync path', {
+          companyId,
+          date,
+          requestId,
+          error: queueError.message,
+        });
+      }
     }
 
     try {
@@ -95,6 +134,7 @@ const createGetDailyReportPdfHandler = ({
     }
   };
 };
+
 
 const createSendDailyReportHandler = ({
   buildReport = buildDailyReport,

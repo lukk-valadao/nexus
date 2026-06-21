@@ -63,7 +63,12 @@ const { createGetDailyReportHandler, createGetDailyReportPdfHandler, createSendD
 const { createDailyReportAutomationScheduler } = require('./services/dailyReportAutomationService');
 const { buildSettingsService, logSettingsFallback } = require('./services/settingsService');
 const { enqueueDailyReportEmailJob } = require('./jobs/dailyReportJobs');
-const { getDailyReportEmailQueue } = require('./jobs/queueRegistry');
+const { enqueueDocumentExportJob } = require('./jobs/documentExportJobs');
+const { getDailyReportEmailQueue, getDocumentExportQueue } = require('./jobs/queueRegistry');
+const metricsService = require('./services/metricsService');
+const financeStatsService = require('./services/financeStatsService');
+
+
 
 const JWT_SECRET = process.env.JWT_SECRET;
 if (!JWT_SECRET) {
@@ -110,7 +115,7 @@ app.use(cors({
         return callback(new Error('CORS: Origin não permitida'), false);
     },
     methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH'],
-    allowedHeaders: ['Content-Type', 'x-api-key', 'Authorization'],
+    allowedHeaders: ['Content-Type', 'x-api-key', 'x-internal-api-key', 'x-tenant-id', 'x-company-id', 'x-bot-instance-id', 'Authorization'],
     credentials: true,
 }));
 
@@ -136,18 +141,8 @@ app.use(express.urlencoded({ limit: '50mb', extended: true }));
 // === SERVIR ARQUIVOS ESTÁTICOS (GALERIA E LOGO) ===
 app.use('/bot_assets', express.static('/app/bot_assets'));
 
-const dbPassword = process.env.DB_PASSWORD;
-if (!dbPassword) {
-    throw new Error('Missing required environment variable: DB_PASSWORD');
-}
-
-const pool = new Pool({
-    user: process.env.DB_USER || 'whatabotz',
-    host: process.env.DB_HOST || 'localhost',
-    database: process.env.DB_NAME || 'whatabotz_data',
-    password: dbPassword,
-    port: process.env.DB_PORT || 5432,
-});
+const databaseRouter = require('./db/databaseRouter');
+const pool = databaseRouter.getWritePool();
 app.locals.pool = pool;
 const migrationsTableName = process.env.MIGRATIONS_TABLE || 'nexus_schema_migrations';
 const securityEventStore = observability.createPostgresEventStore(pool);
@@ -915,7 +910,7 @@ async function getTenantSettings(req, options = {}) {
 
 async function invalidateBotSettingsCache(companyId) {
     const internalPort = Number(process.env.BOT_INTERNAL_PORT || 3010);
-    const apiKey = process.env.ADMIN_API_KEY;
+    const apiKey = process.env.INTERNAL_API_KEY || process.env.ADMIN_API_KEY;
     if (!apiKey) return;
 
     try {
@@ -924,6 +919,9 @@ async function invalidateBotSettingsCache(companyId) {
             headers: {
                 'Content-Type': 'application/json',
                 'x-api-key': apiKey,
+                'x-internal-api-key': apiKey,
+                'x-company-id': companyId,
+                'x-bot-instance-id': process.env.BOT_INSTANCE_ID || 'bot-primary',
             },
             body: JSON.stringify({ companyId }),
         });
@@ -1304,23 +1302,23 @@ app.get('/api/leads', async (req, res) => {
         let limit = req.query.limit === 'all' ? 1000 : Math.min(100, Math.max(1, parseInt(req.query.limit) || 50));
         const offset = (page - 1) * limit;
 
-        let query = 'WHERE oculto = false AND company_id = $1';
+        let query = 'WHERE l.oculto = false AND l.company_id = $1';
         const params = [companyId];
 
         if (name) {
             params.push(`%${name}%`);
-            query += ` AND nome ILIKE $${params.length}`;
+            query += ` AND l.nome ILIKE $${params.length}`;
         }
 
         if (startDate && endDate) {
             params.push(`${startDate} 00:00:00`);
-            query += ` AND salvo_em >= $${params.length}`;
+            query += ` AND l.salvo_em >= $${params.length}`;
             params.push(`${endDate} 23:59:59`);
-            query += ` AND salvo_em <= $${params.length}`;
+            query += ` AND l.salvo_em <= $${params.length}`;
         }
 
         // Busca total para paginação com filtros aplicados
-        const countResult = await pool.query(`SELECT COUNT(*) FROM leads ${query}`, params);
+        const countResult = await pool.query(`SELECT COUNT(*) FROM leads l ${query}`, params);
         const total = parseInt(countResult.rows[0].count);
 
         // Busca paginada com JOIN para obter os pedidos (requests) de cada lead
@@ -1461,8 +1459,24 @@ app.get('/api/appointments/:id', async (req, res) => {
     }
 });
 
-app.get('/api/appointments/:id/receipt', createGetAppointmentReceiptHandler());
-app.get('/api/reports/daily/pdf', createGetDailyReportPdfHandler());
+app.get('/api/appointments/:id/receipt', createGetAppointmentReceiptHandler({
+    enqueueJob: (args) => enqueueDocumentExportJob({
+        ...args,
+        queue: getDocumentExportQueue(process.env),
+        env: process.env,
+        logger: console,
+    }),
+    shouldEnqueue: ({ req }) => req.query?.async === 'true' || String(process.env.ASYNC_DOCUMENT_EXPORT_ENABLED || 'false').toLowerCase() === 'true',
+}));
+app.get('/api/reports/daily/pdf', createGetDailyReportPdfHandler({
+    enqueueJob: (args) => enqueueDocumentExportJob({
+        ...args,
+        queue: getDocumentExportQueue(process.env),
+        env: process.env,
+        logger: console,
+    }),
+    shouldEnqueue: ({ req }) => req.query?.async === 'true' || String(process.env.ASYNC_DOCUMENT_EXPORT_ENABLED || 'false').toLowerCase() === 'true',
+}));
 app.get('/api/reports/daily', createGetDailyReportHandler());
 app.post('/api/reports/daily/send', createSendDailyReportHandler({
     enqueueJob: (args) => enqueueDailyReportEmailJob({
@@ -1526,6 +1540,16 @@ app.patch('/api/appointments/:id/status', validateBody(appointmentStatusSchema),
 
             await client.query('COMMIT');
             const appointment = await fetchAppointmentWithFinancials(pool, id, { companyId });
+
+            const metricsInvalidationService = require('./services/metricsInvalidationService');
+            await metricsInvalidationService.invalidateMetrics(pool, {
+                companyId,
+                date: appointment.appointment_date,
+                requestId: req.requestId || req.headers?.['x-request-id'] || null,
+            }).catch((err) => {
+                console.error('[METRICS_INVALIDATION] Failed to invalidate status change:', err.message);
+            });
+
             return res.json(appointment);
         } catch (err) {
             await client.query('ROLLBACK');
@@ -1550,6 +1574,15 @@ app.patch('/api/appointments/:id/status', validateBody(appointmentStatusSchema),
 
         const { appointment, financials } = await completeAppointment(client, id, companyId);
         await client.query('COMMIT');
+
+        const metricsInvalidationService = require('./services/metricsInvalidationService');
+        await metricsInvalidationService.invalidateMetrics(pool, {
+            companyId,
+            date: appointment.appointment_date,
+            requestId: req.requestId || req.headers?.['x-request-id'] || null,
+        }).catch((err) => {
+            console.error('[METRICS_INVALIDATION] Failed to invalidate completion:', err.message);
+        });
 
         console.info('[FINANCE] Appointment completed', id, 'gross_total=', financials.total_gross_amount);
         return res.json(appointment);
@@ -1646,6 +1679,26 @@ app.patch('/api/appointments/:id', validateBody(appointmentRescheduleSchema), as
         await client.query('COMMIT');
 
         const updatedAppointment = result.rows[0];
+
+        const metricsInvalidationService = require('./services/metricsInvalidationService');
+        await metricsInvalidationService.invalidateMetrics(pool, {
+            companyId,
+            date: existing.appointment_date,
+            requestId: req.requestId || req.headers?.['x-request-id'] || null,
+        }).catch((err) => {
+            console.error('[METRICS_INVALIDATION] Failed to invalidate old date after reschedule:', err.message);
+        });
+
+        if (String(existing.appointment_date) !== String(updatedAppointment.appointment_date)) {
+            await metricsInvalidationService.invalidateMetrics(pool, {
+                companyId,
+                date: updatedAppointment.appointment_date,
+                requestId: req.requestId || req.headers?.['x-request-id'] || null,
+            }).catch((err) => {
+                console.error('[METRICS_INVALIDATION] Failed to invalidate new date after reschedule:', err.message);
+            });
+        }
+
         const changedSchedule =
             String(existing.appointment_date) !== String(updatedAppointment.appointment_date) ||
             String(existing.appointment_time) !== String(updatedAppointment.appointment_time) ||
@@ -1692,6 +1745,16 @@ app.post('/api/appointments/:id/items', validateBody(appointmentItemSchema), asy
 
         const updatedAppointment = await addAppointmentItem(client, id, req.body, companyId);
         await client.query('COMMIT');
+
+        const metricsInvalidationService = require('./services/metricsInvalidationService');
+        await metricsInvalidationService.invalidateMetrics(pool, {
+            companyId,
+            date: updatedAppointment.appointment_date,
+            requestId: req.requestId || req.headers?.['x-request-id'] || null,
+        }).catch((err) => {
+            console.error('[METRICS_INVALIDATION] Failed after adding items:', err.message);
+        });
+
         console.info('[FINANCE] Added financial item for appointment', id);
         return res.json(updatedAppointment);
     } catch (err) {
@@ -1714,9 +1777,10 @@ app.get('/api/finance/stats', async (req, res) => {
         });
         if (!companyId) return;
 
-        const stats = await getFinanceStats(pool, {
+        const stats = await financeStatsService.getFinanceStats(pool, {
             ...req.query,
             companyId,
+            requestId: req.requestId || req.headers?.['x-request-id'] || null,
         });
         res.json(stats);
     } catch (err) {
@@ -1855,6 +1919,16 @@ app.post('/api/appointments', async (req, res) => {
 
         await client.query('COMMIT');
         broadcastNewAppointmentEvent(insertRes.rows[0]);
+
+        const metricsInvalidationService = require('./services/metricsInvalidationService');
+        await metricsInvalidationService.invalidateMetrics(pool, {
+            companyId: insertRes.rows[0].company_id,
+            date: insertRes.rows[0].appointment_date,
+            requestId: req.requestId || req.headers?.['x-request-id'] || null,
+        }).catch((err) => {
+            console.error('[METRICS_INVALIDATION] Failed after appointment creation:', err.message);
+        });
+
         professionalAppointmentNotificationService.enqueueNewAppointmentNotification(insertRes.rows[0], {
             requestId: req.requestId || req.headers?.['x-request-id'] || null,
             requestedBy: 'api',
@@ -2011,6 +2085,16 @@ app.post('/api/attendance-queue/walk-in', async (req, res) => {
 
         await client.query('COMMIT');
         broadcastNewAppointmentEvent(insertRes.rows[0]);
+
+        const metricsInvalidationService = require('./services/metricsInvalidationService');
+        await metricsInvalidationService.invalidateMetrics(pool, {
+            companyId: insertRes.rows[0].company_id,
+            date: insertRes.rows[0].appointment_date,
+            requestId: req.requestId || req.headers?.['x-request-id'] || null,
+        }).catch((err) => {
+            console.error('[METRICS_INVALIDATION] Failed after walk-in creation:', err.message);
+        });
+
         professionalAppointmentNotificationService.enqueueNewAppointmentNotification(insertRes.rows[0], {
             requestId: req.requestId || req.headers?.['x-request-id'] || null,
             requestedBy: 'api',
@@ -2526,11 +2610,16 @@ app.get('/api/metrics', async (req, res) => {
         if (!companyId) return;
 
         const days = Math.min(90, Math.max(1, parseInt(req.query.days) || 30));
-        const result = await pool.query(
-            'SELECT * FROM metrics WHERE company_id = $2 ORDER BY date DESC LIMIT $1',
-            [days, companyId]
-        );
-        res.json(result.rows);
+        const requestId = req.requestId || req.headers?.['x-request-id'] || null;
+
+        const results = await metricsService.getMetricsSummary(pool, {
+            companyId,
+            limit: days,
+            requestId,
+            logger: console,
+        });
+
+        res.json(results);
     } catch (err) {
         console.error(err);
         res.status(500).json({ error: 'Failed to fetch metrics' });
@@ -2726,7 +2815,24 @@ app.delete('/api/vouchers/:key', async (req, res) => {
 // === ROUTES FOR BOT STATUS ===
 app.get('/api/bot/status', async (req, res) => {
     try {
-        const result = await pool.query('SELECT * FROM bot_status WHERE id = 1');
+        const companyId = req.tenant?.companyId || req.headers['x-company-id'] || req.headers['x-tenant-id'] || null;
+        const botInstanceId = req.headers['x-bot-instance-id'] || null;
+        let result;
+
+        if (companyId && botInstanceId) {
+            result = await pool.query(
+                `SELECT *
+                   FROM bot_status
+                  WHERE company_id = $1
+                    AND bot_instance_id = $2
+                  ORDER BY last_update DESC
+                  LIMIT 1`,
+                [companyId, botInstanceId]
+            );
+        } else {
+            result = await pool.query('SELECT * FROM bot_status WHERE id = 1');
+        }
+
         if (result.rows.length > 0) {
             res.json(result.rows[0]);
         } else {
@@ -3114,7 +3220,100 @@ app.post('/api/leads/export-email', exportLimiter, validateBody(leadExportSchema
 });
 
 // === GENERIC DATABASE CRUD ROUTES ===
-app.get('/api/db/tables', async (req, res) => {
+
+const ALLOWED_TABLES = [
+    'appointments',
+    'customers',
+    'appointment_financial_items',
+    'professionals',
+    'services',
+    'products',
+    'leads',
+    'settings'
+];
+
+const dbExplorerGuard = (req, res, next) => {
+    // 1. Bloquear em produção
+    if (process.env.NODE_ENV === 'production') {
+        console.warn(`[DB EXPLORER SECURITY] Denied - ACCESS_BLOCKED_IN_PRODUCTION path=${req.path} userId=${req.user?.id || 'unknown'} requestId=${req.requestId || 'unknown'}`);
+        recordSecurityEvent(req, {
+            type: 'DB_EXPLORER_PROD_ACCESS',
+            severity: 'high',
+            metadata: {
+                code: 'DB_EXPLORER_BLOCKED_IN_PRODUCTION',
+                path: req.path,
+                userId: req.user?.id || null,
+            },
+        }).catch(() => {});
+        return res.status(403).json({ error: 'DB Explorer is disabled in production environment.' });
+    }
+
+    // 2. Exigir superadmin
+    if (req.user?.role !== 'superadmin') {
+        console.warn(`[DB EXPLORER SECURITY] Denied - SUPERADMIN_REQUIRED path=${req.path} userId=${req.user?.id || 'unknown'} userRole=${req.user?.role || 'unknown'} requestId=${req.requestId || 'unknown'}`);
+        recordSecurityEvent(req, {
+            type: 'DB_EXPLORER_UNAUTHORIZED',
+            severity: 'high',
+            metadata: {
+                code: 'DB_EXPLORER_SUPERADMIN_REQUIRED',
+                path: req.path,
+                userId: req.user?.id || null,
+                userRole: req.user?.role || null,
+            },
+        }).catch(() => {});
+        return res.status(403).json({ error: 'DB Explorer is restricted to Superadmins only.' });
+    }
+
+    next();
+};
+
+const dbTableGuard = (req, res, next) => {
+    const table = req.params.table;
+    if (!table) return next();
+
+    if (!validateTableName(table)) {
+        return res.status(400).json({ error: 'Invalid table name' });
+    }
+
+    // 1. Verificar se a tabela está na allowlist
+    if (!ALLOWED_TABLES.includes(table)) {
+        console.warn(`[DB EXPLORER SECURITY] Denied - TABLE_BLOCKED table=${table} companyId=${req.tenant?.companyId || 'unknown'} userId=${req.user?.id || 'unknown'} requestId=${req.requestId || 'unknown'}`);
+        recordSecurityEvent(req, {
+            type: 'DB_EXPLORER_TABLE_BLOCKED',
+            severity: 'high',
+            metadata: {
+                code: 'TABLE_NOT_IN_ALLOWLIST',
+                table,
+                userId: req.user?.id || null,
+            },
+        }).catch(() => {});
+        return res.status(403).json({ error: `Table '${table}' is not accessible via DB Explorer.` });
+    }
+
+    // 2. Exigir tenant context
+    const companyId = requireTenantCompanyId(req, res);
+    if (!companyId) return;
+
+    next();
+};
+
+function getTenantQueryParts(table, companyId) {
+    const safeTable = quoteIdentifier(table);
+    let whereClause = 'WHERE company_id = $1';
+    let params = [companyId];
+
+    if (table === 'settings') {
+        whereClause += ' AND company_id IS NOT NULL';
+    }
+
+    return {
+        safeTable,
+        whereClause,
+        params
+    };
+}
+
+app.get('/api/db/tables', dbExplorerGuard, async (req, res) => {
     try {
         const result = await pool.query(`
             SELECT table_name 
@@ -3123,19 +3322,18 @@ app.get('/api/db/tables', async (req, res) => {
             AND table_type = 'BASE TABLE'
             ORDER BY table_name;
         `);
-        res.json(result.rows.map(row => row.table_name));
+        const dbTables = result.rows.map(row => row.table_name);
+        const filteredTables = dbTables.filter(t => ALLOWED_TABLES.includes(t));
+        res.json(filteredTables);
     } catch (err) {
         console.error('[DB EXPLORER ERROR]', err.message);
         res.status(500).json({ error: 'Failed to list tables' });
     }
 });
 
-app.get('/api/db/tables/:table/columns', validateParams(dbTableParamSchema), async (req, res) => {
+app.get('/api/db/tables/:table/columns', dbExplorerGuard, dbTableGuard, validateParams(dbTableParamSchema), async (req, res) => {
     const { table } = req.params;
-    if (!validateTableName(table)) return res.status(400).json({ error: 'Invalid table name' });
-
     try {
-        // Get columns and types
         const columnsResult = await pool.query(`
             SELECT column_name, data_type, is_nullable, column_default
             FROM information_schema.columns
@@ -3143,7 +3341,6 @@ app.get('/api/db/tables/:table/columns', validateParams(dbTableParamSchema), asy
             ORDER BY ordinal_position;
         `, [table]);
 
-        // Identify primary key(s)
         const pkResult = await pool.query(`
             SELECT kcu.column_name
             FROM information_schema.table_constraints tco
@@ -3166,20 +3363,24 @@ app.get('/api/db/tables/:table/columns', validateParams(dbTableParamSchema), asy
     }
 });
 
-app.get('/api/db/tables/:table/rows', validateParams(dbTableParamSchema), async (req, res) => {
+app.get('/api/db/tables/:table/rows', dbExplorerGuard, dbTableGuard, validateParams(dbTableParamSchema), async (req, res) => {
     const { table } = req.params;
     const page = Math.max(1, parseInt(req.query.page) || 1);
     const limit = Math.min(100, Math.max(1, parseInt(req.query.limit) || 20));
     const offset = (page - 1) * limit;
-
-    if (!validateTableName(table)) return res.status(400).json({ error: 'Invalid table name' });
+    const companyId = req.tenant.companyId;
 
     try {
-        const safeTable = quoteIdentifier(table);
-        const countRes = await pool.query(`SELECT COUNT(*) FROM ${safeTable}`);
+        const { safeTable, whereClause, params } = getTenantQueryParts(table, companyId);
+        const countRes = await pool.query(`SELECT COUNT(*) FROM ${safeTable} ${whereClause}`, params);
         const total = parseInt(countRes.rows[0].count);
 
-        const dataRes = await pool.query(`SELECT * FROM ${safeTable} LIMIT $1 OFFSET $2`, [limit, offset]);
+        const dataRes = await pool.query(
+            `SELECT * FROM ${safeTable} ${whereClause} LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
+            [...params, limit, offset]
+        );
+
+        console.log(`[DB EXPLORER SECURITY] Allowed - GET table=${table} companyId=${companyId} userId=${req.user?.id || 'unknown'} requestId=${req.requestId || 'unknown'}`);
 
         res.json({
             data: dataRes.rows,
@@ -3191,13 +3392,12 @@ app.get('/api/db/tables/:table/rows', validateParams(dbTableParamSchema), async 
     }
 });
 
-app.post('/api/db/tables/:table/rows', validateParams(dbTableParamSchema), validateBody(dbRowBodySchema), async (req, res) => {
+app.post('/api/db/tables/:table/rows', dbExplorerGuard, dbTableGuard, validateParams(dbTableParamSchema), validateBody(dbRowBodySchema), async (req, res) => {
     const { table } = req.params;
-    const data = req.body;
-
-    if (!validateTableName(table)) return res.status(400).json({ error: 'Invalid table name' });
+    const companyId = req.tenant.companyId;
 
     try {
+        const data = { ...req.body, company_id: companyId };
         const keys = Object.keys(data);
         const values = Object.values(data);
         const placeholders = keys.map((_, i) => `$${i + 1}`).join(', ');
@@ -3206,6 +3406,9 @@ app.post('/api/db/tables/:table/rows', validateParams(dbTableParamSchema), valid
 
         const query = `INSERT INTO ${safeTable} (${columns}) VALUES (${placeholders}) RETURNING *`;
         const result = await pool.query(query, values);
+
+        console.log(`[DB EXPLORER SECURITY] Allowed - POST table=${table} companyId=${companyId} userId=${req.user?.id || 'unknown'} requestId=${req.requestId || 'unknown'}`);
+
         res.json(result.rows[0]);
     } catch (err) {
         console.error('[DB CRUD ERROR]', err.message);
@@ -3213,23 +3416,32 @@ app.post('/api/db/tables/:table/rows', validateParams(dbTableParamSchema), valid
     }
 });
 
-app.put('/api/db/tables/:table/rows/:pk_col/:pk_val', validateParams(dbRowParamSchema), validateBody(dbRowBodySchema), async (req, res) => {
+app.put('/api/db/tables/:table/rows/:pk_col/:pk_val', dbExplorerGuard, dbTableGuard, validateParams(dbRowParamSchema), validateBody(dbRowBodySchema), async (req, res) => {
     const { table, pk_col, pk_val } = req.params;
-    const data = req.body;
-
-    if (!validateTableName(table) || !validateTableName(pk_col)) return res.status(400).json({ error: 'Invalid parameters' });
+    const companyId = req.tenant.companyId;
 
     try {
+        const data = { ...req.body, company_id: companyId };
         const keys = Object.keys(data);
         const values = Object.values(data);
         const safeTable = quoteIdentifier(table);
         const safePk = quoteIdentifier(pk_col);
         const setClause = keys.map((k, i) => `${quoteIdentifier(k)} = $${i + 1}`).join(', ');
 
-        const query = `UPDATE ${safeTable} SET ${setClause} WHERE ${safePk} = $${keys.length + 1} RETURNING *`;
-        const result = await pool.query(query, [...values, pk_val]);
+        let whereClause = `WHERE ${safePk} = $${keys.length + 1} AND company_id = $${keys.length + 2}`;
+        let queryParams = [...values, pk_val, companyId];
+
+        if (table === 'settings') {
+            whereClause += ' AND company_id IS NOT NULL';
+        }
+
+        const query = `UPDATE ${safeTable} SET ${setClause} ${whereClause} RETURNING *`;
+        const result = await pool.query(query, queryParams);
         
         if (result.rowCount === 0) return res.status(404).json({ error: 'Record not found' });
+
+        console.log(`[DB EXPLORER SECURITY] Allowed - PUT table=${table} companyId=${companyId} userId=${req.user?.id || 'unknown'} requestId=${req.requestId || 'unknown'}`);
+
         res.json(result.rows[0]);
     } catch (err) {
         console.error('[DB CRUD ERROR]', err.message);
@@ -3237,16 +3449,22 @@ app.put('/api/db/tables/:table/rows/:pk_col/:pk_val', validateParams(dbRowParamS
     }
 });
 
-app.delete('/api/db/tables/:table/rows/:pk_col/:pk_val', validateParams(dbRowParamSchema), async (req, res) => {
+app.delete('/api/db/tables/:table/rows/:pk_col/:pk_val', dbExplorerGuard, dbTableGuard, validateParams(dbRowParamSchema), async (req, res) => {
     const { table, pk_col, pk_val } = req.params;
-
-    if (!validateTableName(table) || !validateTableName(pk_col)) return res.status(400).json({ error: 'Invalid parameters' });
+    const companyId = req.tenant.companyId;
 
     try {
-        const query = `DELETE FROM ${quoteIdentifier(table)} WHERE ${quoteIdentifier(pk_col)} = $1 RETURNING *`;
-        const result = await pool.query(query, [pk_val]);
+        let whereClause = `WHERE ${quoteIdentifier(pk_col)} = $1 AND company_id = $2`;
+        if (table === 'settings') {
+            whereClause += ' AND company_id IS NOT NULL';
+        }
+        const query = `DELETE FROM ${quoteIdentifier(table)} ${whereClause} RETURNING *`;
+        const result = await pool.query(query, [pk_val, companyId]);
         
         if (result.rowCount === 0) return res.status(404).json({ error: 'Record not found' });
+
+        console.log(`[DB EXPLORER SECURITY] Allowed - DELETE table=${table} companyId=${companyId} userId=${req.user?.id || 'unknown'} requestId=${req.requestId || 'unknown'}`);
+
         res.json({ success: true, deleted: result.rows[0] });
     } catch (err) {
         console.error('[DB CRUD ERROR]', err.message);
@@ -3571,15 +3789,24 @@ app.use((err, req, res, next) => {
     res.status(500).json({ error: 'Internal Server Error' });
 });
 
-initializeDatabaseSchema()
-    .then(() => {
-        app.listen(port, () => {
-            console.log(`🚀 Whatabotz API running on http://localhost:${port}`);
-            console.log(`🛡️ Security: Helmet, CORS restritivo, Rate Limiting ativados`);
-            dailyReportAutomationScheduler.start();
+if (require.main === module) {
+    initializeDatabaseSchema()
+        .then(() => {
+            app.listen(port, () => {
+                console.log(`🚀 Whatabotz API running on http://localhost:${port}`);
+                console.log(`🛡️ Security: Helmet, CORS restritivo, Rate Limiting ativados`);
+                dailyReportAutomationScheduler.start();
+            });
+        })
+        .catch((err) => {
+            console.error('❌ Failed to initialize API schema:', err);
+            process.exit(1);
         });
-    })
-    .catch((err) => {
-        console.error('❌ Failed to initialize API schema:', err);
-        process.exit(1);
-    });
+}
+
+module.exports = {
+    app,
+    dbExplorerGuard,
+    dbTableGuard,
+    ALLOWED_TABLES
+};

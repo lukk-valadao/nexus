@@ -53,17 +53,23 @@ Esse `jobId` deterministico evita enfileirar a mesma notificacao mais de uma vez
 
 ### `exports.documents`
 
-Uso futuro:
+Uso (Implementado na Fase 5.2):
 
-* geracao de PDFs
-* exportacoes pesadas
+* geração de PDFs de agendamento (Receipts)
+* geração de relatórios diários (Daily Reports)
+* exportações pesadas
+* deduplicação via `export:<type>:<companyId>:<entityId ou reference>`
+
 
 ### `metrics.aggregate`
 
-Uso futuro:
+Uso (Implementado na Fase 5.3):
 
-* consolidacao de indicadores
-* agregacoes periodicas por tenant
+* Consolidação de indicadores operacionais (appointments total, por status, faturamento bruto, comissões, líquido da barbearia, serviços mais vendidos, profissionais por receita/quantidade).
+* Agregações diárias por tenant.
+* Persistência na tabela `company_operational_metrics` em formato JSONB.
+* Deduplicação via `metric:<scope>:<companyId>:<date/reference>`.
+
 
 ## Job padrao
 
@@ -141,7 +147,6 @@ Validacoes basicas:
 Ainda nao foram migrados:
 
 * PDFs de outros dominios
-* agregacoes de metricas
 * automacoes legadas do scheduler
 
 ## Fallback

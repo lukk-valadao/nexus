@@ -81,6 +81,34 @@ class DatabaseService {
         );
     }
 
+    _getInternalApiBaseUrl() {
+        const fs = require('fs');
+        const isDocker = fs.existsSync('/.dockerenv') || process.env.DB_HOST === 'db';
+        return isDocker ? 'http://api:3001' : 'http://localhost:3001';
+    }
+
+    _buildInternalApiHeaders(companyId = null, extraHeaders = {}) {
+        const internalApiKey = process.env.INTERNAL_API_KEY || process.env.ADMIN_API_KEY || '';
+        const headers = {
+            'Content-Type': 'application/json',
+            'x-api-key': internalApiKey,
+            'x-internal-api-key': internalApiKey,
+            ...extraHeaders,
+        };
+
+        const resolvedCompanyId = normalizeCompanyId(companyId);
+        if (resolvedCompanyId) {
+            headers['x-tenant-id'] = resolvedCompanyId;
+            headers['x-company-id'] = resolvedCompanyId;
+        }
+
+        if (process.env.BOT_INSTANCE_ID) {
+            headers['x-bot-instance-id'] = process.env.BOT_INSTANCE_ID;
+        }
+
+        return headers;
+    }
+
     createSessionEncryption() {
         try {
             return new SessionEncryption();
@@ -227,12 +255,18 @@ class DatabaseService {
         }
     }
 
-    async saveSession(phone_id, estado, companyId = null) {
+    async saveSession(phone_id, estado, companyId = null, botInstanceId = null) {
          const resolvedCompanyId = await this._resolveCompanyId(companyId);
+         const resolvedBotInstanceId = String(
+            botInstanceId ||
+            estado?.__tenant?.botInstanceId ||
+            process.env.BOT_INSTANCE_ID ||
+            'default'
+         ).trim();
          const query = `
-            INSERT INTO sessions (phone_id, company_id, nome, etapa, fluxo_atual, passo_atual, contexto, aguardando_validacao, contador_fallback, servico_selecionado, protocolo_atual)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
-            ON CONFLICT (phone_id, company_id) DO UPDATE SET
+            INSERT INTO sessions (phone_id, company_id, bot_instance_id, nome, etapa, fluxo_atual, passo_atual, contexto, aguardando_validacao, contador_fallback, servico_selecionado, protocolo_atual)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+            ON CONFLICT (phone_id, company_id, bot_instance_id) DO UPDATE SET
                 nome = EXCLUDED.nome,
                 etapa = EXCLUDED.etapa,
                 fluxo_atual = EXCLUDED.fluxo_atual,
@@ -245,7 +279,7 @@ class DatabaseService {
                 updated_at = CURRENT_TIMESTAMP
          `;
          const values = [
-             phone_id, resolvedCompanyId, estado.nome, estado.etapa, estado.fluxo_atual, estado.passo_atual,
+             phone_id, resolvedCompanyId, resolvedBotInstanceId, estado.nome, estado.etapa, estado.fluxo_atual, estado.passo_atual,
              JSON.stringify(this.encryptSessionContext(estado.contexto || {})), estado.aguardando_validacao, estado.contador_fallback,
              estado.servico_selecionado, estado.protocolo_atual
          ];
@@ -256,11 +290,15 @@ class DatabaseService {
          }
     }
 
-    async getSession(phone_id, companyId = null) {
+    async getSession(phone_id, companyId = null, botInstanceId = null) {
          try {
              const resolvedCompanyId = await this._resolveCompanyId(companyId);
+             const resolvedBotInstanceId = String(botInstanceId || process.env.BOT_INSTANCE_ID || 'default').trim();
              if (!resolvedCompanyId) return null;
-             const result = await this.pool.query('SELECT * FROM sessions WHERE phone_id = $1 AND company_id = $2', [phone_id, resolvedCompanyId]);
+             const result = await this.pool.query(
+                'SELECT * FROM sessions WHERE phone_id = $1 AND company_id = $2 AND bot_instance_id = $3',
+                [phone_id, resolvedCompanyId, resolvedBotInstanceId]
+             );
              if (result.rows.length > 0) {
                  const session = result.rows[0];
                  session.contexto = this.decryptSessionContext(session.contexto);
@@ -295,32 +333,80 @@ class DatabaseService {
         }
     }
 
-    async updateBotStatus(status, qr_code = null) {
-        let query;
-        let values;
+    async updateBotStatus(status, qr_code = null, options = {}) {
+        const companyId = await this._resolveCompanyId(options.companyId);
+        const botInstanceId = String(options.botInstanceId || process.env.BOT_INSTANCE_ID || 'default').trim();
+        const qrRequired = options.qrRequired === true || status === 'waiting_qr';
+        const health = options.health || (status === 'online' ? 'healthy' : status === 'offline' ? 'disconnected' : 'degraded');
 
-        if (qr_code) {
-            query = 'UPDATE bot_status SET status = $1, qr_code = $2, last_update = CURRENT_TIMESTAMP WHERE id = 1';
-            values = [status, qr_code];
-        } else {
-            query = 'UPDATE bot_status SET status = $1, qr_code = NULL, last_update = CURRENT_TIMESTAMP WHERE id = 1';
-            values = [status];
-        }
+        const values = [
+            companyId,
+            botInstanceId,
+            status,
+            qr_code,
+            qrRequired,
+            health,
+        ];
+
+        const query = `
+            INSERT INTO bot_status (
+                company_id,
+                bot_instance_id,
+                status,
+                qr_code,
+                qr_required,
+                health,
+                last_seen,
+                last_update
+            )
+            VALUES ($1, $2, $3, $4, $5, $6, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+            ON CONFLICT (company_id, bot_instance_id) DO UPDATE SET
+                status = EXCLUDED.status,
+                qr_code = EXCLUDED.qr_code,
+                qr_required = EXCLUDED.qr_required,
+                health = EXCLUDED.health,
+                last_seen = CURRENT_TIMESTAMP,
+                last_update = CURRENT_TIMESTAMP
+        `;
 
         try {
             await this.pool.query(query, values);
         } catch (error) {
-            console.error('Erro ao atualizar status do bot no DB:', error);
+            const fallbackQuery = qr_code
+                ? 'UPDATE bot_status SET status = $1, qr_code = $2, last_update = CURRENT_TIMESTAMP WHERE id = 1'
+                : 'UPDATE bot_status SET status = $1, qr_code = NULL, last_update = CURRENT_TIMESTAMP WHERE id = 1';
+            const fallbackValues = qr_code ? [status, qr_code] : [status];
+            try {
+                await this.pool.query(fallbackQuery, fallbackValues);
+            } catch (fallbackError) {
+                console.error('Erro ao atualizar status do bot no DB:', fallbackError);
+            }
+            console.warn('[BOT STATUS] Falling back to legacy bot_status shape:', error.message);
         }
     }
 
-    async getBotStatus() {
+    async getBotStatus(options = {}) {
         try {
-            const result = await this.pool.query('SELECT * FROM bot_status WHERE id = 1');
-            return result.rows[0];
+            const companyId = await this._resolveCompanyId(options.companyId);
+            const botInstanceId = String(options.botInstanceId || process.env.BOT_INSTANCE_ID || 'default').trim();
+            const result = await this.pool.query(
+                `SELECT *
+                   FROM bot_status
+                  WHERE company_id = $1
+                    AND bot_instance_id = $2
+                  ORDER BY last_update DESC
+                  LIMIT 1`,
+                [companyId, botInstanceId]
+            );
+            return result.rows[0] || null;
         } catch (error) {
-            console.error('Erro ao obter status do bot do DB:', error);
-            return null;
+            try {
+                const result = await this.pool.query('SELECT * FROM bot_status WHERE id = 1');
+                return result.rows[0] || null;
+            } catch (fallbackError) {
+                console.error('Erro ao obter status do bot do DB:', fallbackError);
+                return null;
+            }
         }
     }
 
@@ -454,22 +540,15 @@ class DatabaseService {
 
     async authenticateProfessionalSession(phoneIdOrNumber, password, companyId = null) {
         const axios = require('axios');
-        const fs = require('fs');
-        const isDocker = fs.existsSync('/.dockerenv') || process.env.DB_HOST === 'db';
-        const apiBaseUrl = isDocker ? 'http://api:3001' : 'http://localhost:3001';
-        const apiKey = process.env.ADMIN_API_KEY;
         const resolvedCompanyId = await this._resolveCompanyId(companyId);
+        const apiBaseUrl = this._getInternalApiBaseUrl();
 
         try {
             const response = await axios.post(`${apiBaseUrl}/api/internal/professionals/authenticate`, {
                 phone: String(phoneIdOrNumber || '').replace('@c.us', ''),
                 password,
             }, {
-                headers: {
-                    'Content-Type': 'application/json',
-                    'x-api-key': apiKey,
-                    ...(resolvedCompanyId ? { 'x-tenant-id': resolvedCompanyId } : {}),
-                },
+                headers: this._buildInternalApiHeaders(resolvedCompanyId),
                 timeout: 4000,
             });
             return response.data || null;
@@ -484,11 +563,8 @@ class DatabaseService {
 
     async getProfessionalFinanceSummary(professionalId, startDate, endDate, companyId = null) {
         const axios = require('axios');
-        const fs = require('fs');
-        const isDocker = fs.existsSync('/.dockerenv') || process.env.DB_HOST === 'db';
-        const apiBaseUrl = isDocker ? 'http://api:3001' : 'http://localhost:3001';
-        const apiKey = process.env.ADMIN_API_KEY;
         const resolvedCompanyId = await this._resolveCompanyId(companyId);
+        const apiBaseUrl = this._getInternalApiBaseUrl();
 
         try {
             const response = await axios.get(`${apiBaseUrl}/api/internal/professionals/${encodeURIComponent(professionalId)}/finance-summary`, {
@@ -496,10 +572,7 @@ class DatabaseService {
                     startDate,
                     endDate,
                 },
-                headers: {
-                    'x-api-key': apiKey,
-                    ...(resolvedCompanyId ? { 'x-tenant-id': resolvedCompanyId } : {}),
-                },
+                headers: this._buildInternalApiHeaders(resolvedCompanyId, { Accept: 'application/json' }),
                 timeout: 4000,
             });
             return response.data || null;
@@ -638,12 +711,7 @@ class DatabaseService {
 
     async createAppointment(appointment) {
         const axios = require('axios');
-        
-        const fs = require('fs');
-        const isDocker = fs.existsSync('/.dockerenv') || process.env.DB_HOST === 'db';
-        const apiBaseUrl = isDocker ? 'http://api:3001' : 'http://localhost:3001';
-
-        const apiKey = process.env.ADMIN_API_KEY;
+        const apiBaseUrl = this._getInternalApiBaseUrl();
 
         const payload = {
             phone_id: appointment.phone_id,
@@ -673,11 +741,7 @@ class DatabaseService {
 
         try {
             const response = await axios.post(`${apiBaseUrl}/api/appointments`, payload, {
-                headers: {
-                    'Content-Type': 'application/json',
-                    'x-api-key': apiKey,
-                    ...(payload.company_id ? { 'x-tenant-id': payload.company_id } : {}),
-                }
+                headers: this._buildInternalApiHeaders(payload.company_id)
             });
             return response.data;
         } catch (error) {
@@ -971,11 +1035,24 @@ class DatabaseService {
         try {
             const resolvedCompanyId = await this._resolveCompanyId(companyId);
             if (!resolvedCompanyId) return null;
+
+            const axios = require('axios');
+            const apiBaseUrl = this._getInternalApiBaseUrl();
+
+            // 1. Call API to update status to cancelled (which deletes financials, invalidates cache, enqueues aggregation job)
+            await axios.patch(
+                `${apiBaseUrl}/api/appointments/${appointmentId}/status`,
+                { status: 'cancelled' },
+                {
+                    headers: this._buildInternalApiHeaders(resolvedCompanyId)
+                }
+            );
+
+            // 2. Update notes via raw SQL (non-metrics-impacting metadata)
             const query = `
                 UPDATE appointments 
-                SET status = 'cancelled', 
-                    updated_at = CURRENT_TIMESTAMP,
-                    notes = jsonb_set(notes, '{cancelled_by}', $2::jsonb)
+                SET notes = jsonb_set(notes, '{cancelled_by}', $2::jsonb),
+                    updated_at = CURRENT_TIMESTAMP
                 WHERE id = $1 
                   AND company_id = $3
                 RETURNING *

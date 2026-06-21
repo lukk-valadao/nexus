@@ -4,16 +4,57 @@
  */
 
 const { Flows, Stages } = require('./stateTypes');
+const { BotTenantContext } = require('../tenant/BotTenantContext');
 
 class SessionManager {
   /**
    * @param {Object} dbService - Serviço de banco de dados injetado.
    */
-  constructor(dbService) {
+  constructor(dbService, tenantContext = null) {
     if (!dbService) {
       throw new Error('dbService é obrigatório para inicializar o SessionManager.');
     }
     this.dbService = dbService;
+    this.tenantContext = tenantContext || new BotTenantContext();
+  }
+
+  async _resolveIdentity(userOrOptions, maybeOptions = {}) {
+    if (typeof userOrOptions === 'object' && userOrOptions !== null) {
+      const phone = userOrOptions.phone || userOrOptions.userId || userOrOptions.from;
+      const companyId = this.tenantContext.resolveCompanyId({
+        companyId: userOrOptions.companyId,
+        allowCompatibilityFallback: userOrOptions.allowCompatibilityFallback,
+      });
+      return {
+        phone,
+        companyId,
+        botInstanceId: this.tenantContext.resolveBotInstanceId({
+          companyId,
+          botInstanceId: userOrOptions.botInstanceId,
+        }),
+        sessionKey: this.tenantContext.buildSessionKey({
+          companyId,
+          botInstanceId: userOrOptions.botInstanceId,
+          phone,
+        }),
+      };
+    }
+
+    const phone = userOrOptions;
+    const companyId = this.tenantContext.resolveCompanyId({
+      companyId: maybeOptions.companyId,
+      allowCompatibilityFallback: maybeOptions.allowCompatibilityFallback,
+    });
+    const botInstanceId = this.tenantContext.resolveBotInstanceId({
+      companyId,
+      botInstanceId: maybeOptions.botInstanceId,
+    });
+    return {
+      phone,
+      companyId,
+      botInstanceId,
+      sessionKey: this.tenantContext.buildSessionKey({ companyId, botInstanceId, phone }),
+    };
   }
 
   /**
@@ -22,11 +63,12 @@ class SessionManager {
    * @returns {Promise<Object>} Objeto de sessão ativo.
    */
   async loadSession(userId) {
-    let session = await this.dbService.getSession(userId);
+    const identity = await this._resolveIdentity(userId);
+    let session = await this.dbService.getSession(identity.phone, identity.companyId, identity.botInstanceId);
 
     if (!session) {
       // 👤 Tenta recuperar dados do cadastro (Clientes registrados)
-      const customer = await this.dbService.getCustomer(userId);
+      const customer = await this.dbService.getCustomer(identity.phone, identity.companyId);
       if (customer && customer.name) {
         session = {
           nome: customer.name.split(' ')[0],
@@ -44,6 +86,11 @@ class SessionManager {
           contexto: {}
         };
       }
+      session.__tenant = {
+        companyId: identity.companyId,
+        botInstanceId: identity.botInstanceId,
+        sessionKey: identity.sessionKey,
+      };
       return session;
     }
 
@@ -69,8 +116,19 @@ class SessionManager {
         delete session.contexto.authenticated_pro;
       }
       // Salva a sessão expirada/resetada
-      await this.saveSession(userId, session);
+      await this.saveSession({
+        phone: identity.phone,
+        companyId: identity.companyId,
+        botInstanceId: identity.botInstanceId,
+      }, session);
     }
+
+    session.__tenant = {
+      ...(session.__tenant || {}),
+      companyId: identity.companyId,
+      botInstanceId: identity.botInstanceId,
+      sessionKey: identity.sessionKey,
+    };
 
     return session;
   }
@@ -82,8 +140,15 @@ class SessionManager {
    */
   async saveSession(userId, session) {
     if (!session) return;
+    const identity = await this._resolveIdentity(userId, session.__tenant || {});
     session.ultima_interacao = Date.now();
-    await this.dbService.saveSession(userId, session);
+    session.__tenant = {
+      ...(session.__tenant || {}),
+      companyId: identity.companyId,
+      botInstanceId: identity.botInstanceId,
+      sessionKey: identity.sessionKey,
+    };
+    await this.dbService.saveSession(identity.phone, session, identity.companyId, identity.botInstanceId);
   }
 
   /**
@@ -91,14 +156,20 @@ class SessionManager {
    * @param {string} userId - ID do usuário.
    */
   async destroySession(userId) {
+    const identity = await this._resolveIdentity(userId);
     const cleanSession = {
       nome: null,
       etapa: Stages.INICIO,
       fluxo_atual: null,
       ultima_interacao: Date.now(),
-      contexto: {}
+      contexto: {},
+      __tenant: {
+        companyId: identity.companyId,
+        botInstanceId: identity.botInstanceId,
+        sessionKey: identity.sessionKey,
+      }
     };
-    await this.dbService.saveSession(userId, cleanSession);
+    await this.dbService.saveSession(identity.phone, cleanSession, identity.companyId, identity.botInstanceId);
   }
 
   /**

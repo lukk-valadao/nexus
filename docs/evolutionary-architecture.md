@@ -211,3 +211,13 @@ Itens ainda pendentes para fases seguintes:
 * `docs/async-jobs.md`
 * `docs/cache-strategy.md`
 * `docs/database-read-replicas.md`
+* `phase-7-3-read-write-split-preparation-report.md`
+
+## Avanço da Fase 7.3 - Read/Write Split Preparation
+
+Atualização registrada após a Fase 7.3:
+
+* Criada a camada de roteamento lógica `api/src/db/databaseRouter.js` que expõe `getReadPool()`, `getWritePool()`, `queryRead()` e `queryWrite()`.
+* Preparadas e testadas as variáveis de ambiente `DATABASE_URL`, `DATABASE_READ_URL` e `DATABASE_WRITE_URL` para suportar conexões físicas segregadas no futuro.
+* Migrados com sucesso dois fluxos piloto críticos de leitura (`metricsRepository` e fallbacks de `appointmentFinanceApiService`) para utilizar `queryRead`, pavimentando o caminho para réplicas sem alteração de comportamento de negócio.
+

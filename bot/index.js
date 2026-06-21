@@ -2,30 +2,50 @@ const qrcodeTerminal = require("qrcode-terminal");
 const qrcodeImage = require("qrcode");
 const { Client, LocalAuth } = require("whatsapp-web.js");
 const ConfigLoader = require('./src/core/loader');
-const MessageHandler = require('./src/handlers/messageHandler');
+const MessageRouter = require('./src/app/messageRouter');
+const SessionManager = require('./src/state/sessionManager');
+const ConversationStateMachine = require('./src/state/stateMachine');
+const PromptGuardWrapper = require('./src/ai/promptGuard');
 const db = require('./src/services/DatabaseService');
 const { verifyLicense } = require('./src/security/license');
 const fs = require("fs-extra");
 const path = require("path");
 const http = require("http");
+const { BotTenantContext, maskPhone } = require('./src/tenant/BotTenantContext');
+const BotRuntime = require('./src/runtime/BotRuntime');
+const { resolveRuntimeConfig } = require('./src/runtime/runtimeConfig');
 
 // IRON SHELL: Verifica a validade e amarração do Hardware ANTES de seguir
 // verifyLicense();
 
 // === CARREGAR CONFIGURAÇÕES ===
 const loader = new ConfigLoader();
+const tenantContext = new BotTenantContext({ loader });
+const runtimeConfig = resolveRuntimeConfig({ cwd: __dirname });
 let CONFIGS = {};
+let ACTIVE_TENANT = null;
 
 const carregarConfigs = async () => {
-  console.log('🔄 Carregando configurações...');
-  CONFIGS = await loader.loadAll();
-  console.log('✅ Configurações carregadas!');
+  ACTIVE_TENANT = await tenantContext.create();
+  console.log('🔄 Carregando configurações...', {
+    companyId: ACTIVE_TENANT.companyId,
+    botInstanceId: ACTIVE_TENANT.botInstanceId,
+    sessionPath: runtimeConfig.sessionPath,
+  });
+  CONFIGS = ACTIVE_TENANT.configs || await loader.loadAll({ companyId: ACTIVE_TENANT.companyId });
+  console.log('✅ Configurações carregadas!', {
+    companyId: ACTIVE_TENANT.companyId,
+    botInstanceId: ACTIVE_TENANT.botInstanceId,
+  });
   return CONFIGS;
 };
 
 // === INICIALIZAR BOT ===
 const client = new Client({
-  authStrategy: new LocalAuth({ dataPath: ".nexus_wwebjs_auth" }),
+  authStrategy: new LocalAuth({
+    clientId: runtimeConfig.botInstanceId,
+    dataPath: runtimeConfig.sessionPath,
+  }),
   puppeteer: {
     headless: true,
     protocolTimeout: 180000,
@@ -42,8 +62,8 @@ const client = new Client({
   },
 });
 
-// === HANDLER DE MENSAGENS ===
-let messageHandler;
+// === RUNTIME CANÔNICO DE MENSAGENS ===
+let botRuntime;
 let botReady = false;
 const internalPort = Number(process.env.BOT_INTERNAL_PORT || 3010);
 
@@ -74,10 +94,12 @@ async function sendProfessionalNotification(payload = {}) {
   }
 
   console.log('[BOT NOTIFY] Resolving WhatsApp recipient:', {
+    companyId: ACTIVE_TENANT?.companyId || null,
+    botInstanceId: ACTIVE_TENANT?.botInstanceId || null,
     appointment_id: payload.appointment_id,
     professional_id: payload.professional_id,
-    recipient: payload.recipient,
-    digits,
+    recipientMasked: maskPhone(payload.recipient),
+    digitsMasked: maskPhone(digits),
   });
 
   const numberId = await client.getNumberId(digits);
@@ -95,11 +117,13 @@ async function sendProfessionalNotification(payload = {}) {
 
   const chatId = numberId._serialized;
   console.log('[BOT NOTIFY] Sending professional notification:', {
+    companyId: ACTIVE_TENANT?.companyId || null,
+    botInstanceId: ACTIVE_TENANT?.botInstanceId || null,
     appointment_id: payload.appointment_id,
     professional_id: payload.professional_id,
-    recipient: payload.recipient,
-    digits,
-    chatId,
+    recipientMasked: maskPhone(payload.recipient),
+    digitsMasked: maskPhone(digits),
+    chatIdMasked: maskPhone(chatId),
   });
 
   await client.sendMessage(chatId, payload.message);
@@ -118,8 +142,9 @@ const internalServer = http.createServer((req, res) => {
     return;
   }
 
-  const apiKey = req.headers['x-api-key'];
-  if (!apiKey || apiKey !== process.env.ADMIN_API_KEY) {
+  const apiKey = req.headers['x-internal-api-key'] || req.headers['x-api-key'];
+  const expectedApiKey = runtimeConfig.internalApiKey;
+  if (!apiKey || apiKey !== expectedApiKey) {
     res.writeHead(401, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ error: 'Unauthorized' }));
     return;
@@ -145,12 +170,7 @@ const internalServer = http.createServer((req, res) => {
 
         const activeCompanyId = CONFIGS?.__tenant?.companyId || null;
         if (!companyId || activeCompanyId === companyId) {
-          CONFIGS = await carregarConfigs();
-          if (messageHandler) {
-            messageHandler.configs = CONFIGS;
-            messageHandler.availabilityService.updateConfigs(CONFIGS);
-            messageHandler.bookingService.updateConfigs(CONFIGS);
-          }
+          CONFIGS = await loader.loadAll({ companyId: activeCompanyId || ACTIVE_TENANT?.companyId });
         }
 
         res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -164,10 +184,12 @@ const internalServer = http.createServer((req, res) => {
     } catch (error) {
       const digits = normalizeWhatsAppDigits(payload?.recipient);
       console.error('[BOT NOTIFY] Failed to send professional notification:', {
+        companyId: ACTIVE_TENANT?.companyId || null,
+        botInstanceId: ACTIVE_TENANT?.botInstanceId || null,
         appointment_id: payload?.appointment_id,
         professional_id: payload?.professional_id,
-        recipient: payload?.recipient,
-        digits,
+        recipientMasked: maskPhone(payload?.recipient),
+        digitsMasked: maskPhone(digits),
         error: error.message,
         stack: error.stack,
       });
@@ -181,8 +203,8 @@ const internalServer = http.createServer((req, res) => {
 });
 
 client.on("message", async (msg) => {
-  if (!messageHandler) return;
-  await messageHandler.process(msg, client, CONFIGS);
+  if (!botRuntime) return;
+  await botRuntime.handleIncomingMessage(msg, client);
 });
 
 // === EVENTOS ===
@@ -201,7 +223,12 @@ client.on("qr", async (qr) => {
         light: '#FFFFFF'
       }
     });
-    await db.updateBotStatus('waiting_qr', qrImageBase64);
+    await db.updateBotStatus('waiting_qr', qrImageBase64, {
+      companyId: runtimeConfig.companyId,
+      botInstanceId: runtimeConfig.botInstanceId,
+      qrRequired: true,
+      health: 'waiting_qr',
+    });
   } catch (err) {
     console.error('Erro ao gerar imagem QR:', err);
   }
@@ -210,13 +237,23 @@ client.on("qr", async (qr) => {
 client.on("ready", async () => {
   botReady = true;
   console.log(`✅ ${CONFIGS.company?.empresa?.nome || 'Bot'} - Online!`);
-  await db.updateBotStatus('online');
+  await db.updateBotStatus('online', null, {
+    companyId: runtimeConfig.companyId,
+    botInstanceId: runtimeConfig.botInstanceId,
+    qrRequired: false,
+    health: 'healthy',
+  });
 });
 
 client.on("disconnected", async () => {
     botReady = false;
     console.log("❌ Bot desconectado!");
-    await db.updateBotStatus('offline');
+    await db.updateBotStatus('offline', null, {
+      companyId: runtimeConfig.companyId,
+      botInstanceId: runtimeConfig.botInstanceId,
+      qrRequired: false,
+      health: 'disconnected',
+    });
     setTimeout(() => {
       console.log("🔁 Tentando reconectar bot após desconexão...");
       client.initialize().catch(err => {
@@ -228,16 +265,31 @@ client.on("disconnected", async () => {
 // === INICIALIZAÇÃO ===
 (async () => {
   console.log('🚀 Iniciando bot...');
+  await fs.ensureDir(runtimeConfig.sessionPath);
   await carregarConfigs();
-  console.log('📦 Inicializando MessageHandler...');
-  messageHandler = new MessageHandler(loader, CONFIGS);
+  console.log('📦 Inicializando runtime canônico do bot...', {
+    companyId: runtimeConfig.companyId,
+    botInstanceId: runtimeConfig.botInstanceId,
+  });
+  const sessionManager = new SessionManager(db, tenantContext);
+  const stateMachine = new ConversationStateMachine();
+  const promptGuard = new PromptGuardWrapper();
+  const router = new MessageRouter(sessionManager, stateMachine, promptGuard, undefined, {
+    loader,
+    tenantContext,
+    dbService: db,
+  });
+  botRuntime = new BotRuntime({
+    router,
+    tenant: ACTIVE_TENANT,
+  });
   internalServer.listen(internalPort, () => {
     console.log(`📨 Canal interno de notificações ativo na porta ${internalPort}`);
   });
 
   // === LIMPEZA DE LOCKS DO CHROMIUM ===
   console.log('🧹 Limpando travas de sessões anteriores...');
-  const sessionPath = path.join(__dirname, ".nexus_wwebjs_auth", "session");
+  const sessionPath = path.join(runtimeConfig.sessionPath, `session-${runtimeConfig.botInstanceId}`);
   if (fs.existsSync(sessionPath)) {
     const files = fs.readdirSync(sessionPath);
     files.forEach(file => {

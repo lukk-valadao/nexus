@@ -461,7 +461,7 @@ class ProfessionalAppointmentNotificationService {
     }
 
     const botInternalUrl = this.env.BOT_INTERNAL_URL || 'http://bot:3010/internal/professional-notifications';
-    const apiKey = this.env.ADMIN_API_KEY;
+    const apiKey = this.env.INTERNAL_API_KEY || this.env.ADMIN_API_KEY;
     if (!apiKey) {
       throw new Error('missing_admin_api_key');
     }
@@ -471,6 +471,9 @@ class ProfessionalAppointmentNotificationService {
       headers: {
         'Content-Type': 'application/json',
         'x-api-key': apiKey,
+        'x-internal-api-key': apiKey,
+        'x-company-id': payload.company_id || '',
+        'x-bot-instance-id': this.env.BOT_INSTANCE_ID || 'bot-primary',
       },
       body: JSON.stringify(payload),
     });

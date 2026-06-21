@@ -66,7 +66,7 @@ function buildInternalApiKeyRegistry(env = process.env) {
 }
 
 function extractApiKey(req) {
-  const headerValue = req.headers?.['x-api-key'];
+  const headerValue = req.headers?.['x-internal-api-key'] || req.headers?.['x-api-key'];
   if (headerValue) return String(headerValue).trim();
 
   const queryValue = req.query?.api_key;
