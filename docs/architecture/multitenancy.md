@@ -104,3 +104,14 @@ Estratégia principal:
 Estratégia alternativa:
 
 * gateway WhatsApp externo com resolução de tenant fora do processo Puppeteer
+
+## Conclusão da auditoria pós-8.2
+
+O Nexus validou runtime multi-bot, mas ainda precisa concluir operação multi-bot administrável antes de onboarding SaaS.
+
+Prioridade recomendada antes da 8.3 de negócio:
+
+* discovery de instância por `companyId + botInstanceId`
+* lifecycle administrativo por instância
+* observabilidade agregada de runtimes
+* roteamento API -> bot sem destino único hardcoded

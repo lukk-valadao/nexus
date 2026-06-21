@@ -48,6 +48,24 @@ Decisão arquitetural desta fase:
 
 > Consolidar um runtime único e confiável antes de escalar para múltiplos processos, QR Codes ou gateways externos.
 
+## Atualização pós-Fase 8.2
+
+O laboratório multi-bot validou o isolamento de runtime, sessão e storage entre duas instâncias reais no mesmo ambiente.
+
+Aprendizado arquitetural:
+
+* o sistema deixou de ser apenas conceitualmente multi-bot
+* a evidência operacional já existe
+* a próxima decisão não é sobre adicionar mais código de negócio, mas sobre consolidar a camada operacional
+
+Decisão arquitetural recomendada após a auditoria:
+
+> Antes de onboarding SaaS multiempresa, endurecer discovery, lifecycle, observabilidade e roteamento operacional entre API e múltiplas instâncias do bot.
+
+Formulação correta deste estágio:
+
+> O Nexus validou runtime multi-bot, mas ainda precisa concluir operação multi-bot administrável antes de onboarding SaaS.
+
 ---
 
 # 1. Arquitetura evolutiva

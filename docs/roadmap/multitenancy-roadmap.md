@@ -1,4 +1,7 @@
 Roadmap recomendado
+
+## Roadmap histórico/original
+
 Fase 0 — Governança
 
 Sem código funcional.
@@ -83,6 +86,32 @@ B) gateway WhatsApp externo
 
 Minha inclinação: gateway externo, porque o Nexus quer virar SaaS. Manter vários Puppeteers na VPS pode virar castelo de cartas: RAM, sessões, QR Code, queda de browser, volume, isolamento.
 
+Fase 6 — LGPD e Relacionamento
+
+Antes de campanhas.
+
+Entregas:
+
+customer_consents
+customer_preferences
+customer_consent_logs
+opt-in
+opt-out
+política acessível no menu
+retorno 30/45/60 dias com consentimento
+Fase 7 — Observabilidade e operação SaaS
+
+Entregas:
+
+logs por tenant
+health por serviço
+fila/job status
+auditoria
+backup por tenant lógico
+métricas de uso
+
+## Roadmap revisado após a Fase 8.2
+
 Atualização após Fase 8.0 — Bot Multi-Tenant Foundation
 
 Estado implementado:
@@ -131,35 +160,38 @@ Estado implementado:
 * `bot_status` passou a distinguir `companyId`, `botInstanceId`, `runtime`, `sessionPath` e `internalPort`
 * o laboratorio provou que dois containers podem coexistir sem compartilhar sessao, estado ou porta interna
 
-Próxima etapa recomendada — Fase 8.3
+Auditoria pós-8.2 — conclusão arquitetural
 
-* amarrar roteamento operacional e observabilidade da API para multiplas instancias de bot
-* definir estrategia de notificacao por tenant quando houver mais de um bot simultaneo
-* preparar automacao de lifecycle por instancia antes de discutir deploy produtivo multi-bot
+* o runtime multi-bot foi validado, mas a camada de operação ainda carrega pressupostos de bot único na API
+* notificações e invalidação de cache ainda dependem de destino operacional hardcoded
+* endpoints de controle e status ainda orbitam o serviço legado `bot`, sem registry real por instância
+* o Nexus validou runtime multi-bot, mas ainda precisa concluir operação multi-bot administrável antes de onboarding SaaS
 
-Fase 6 — LGPD e Relacionamento
+Fase 8.3 — Multi-Bot Operational Hardening
 
-Antes de campanhas.
+Dentro do escopo:
 
-Entregas:
+* Bot Instance Registry
+* Bot Instance Discovery por `companyId + botInstanceId`
+* API -> Bot Routing sem hardcoded `http://bot:3010`
+* Health/readiness/stale aggregation
+* Endpoints operacionais tenant-aware
+* Fallbacks legados explícitos, observáveis e desativáveis progressivamente
+* Lifecycle básico por instância
 
-customer_consents
-customer_preferences
-customer_consent_logs
-opt-in
-opt-out
-política acessível no menu
-retorno 30/45/60 dias com consentimento
-Fase 7 — Observabilidade e operação SaaS
+Fora do escopo:
 
-Entregas:
+* onboarding SaaS multiempresa
+* billing
+* portal SaaS
+* gateway WhatsApp externo
+* provisionamento automático completo
+* mudanças comerciais ou de produto
 
-logs por tenant
-health por serviço
-fila/job status
-auditoria
-backup por tenant lógico
-métricas de uso
+Próxima decisão após a 8.3:
+
+* só reavaliar onboarding SaaS quando a operação multi-bot administrável estiver concluída
+
 Minha decisão técnica principal
 
 Eu seguiria com:
