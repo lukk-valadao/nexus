@@ -112,3 +112,61 @@ test('resolveRuntimeConfig inclui runtime e porta interna válidos', async () =>
   assert.equal(result.runtimeName, 'message-router');
   assert.equal(result.internalPort, 3011);
 });
+
+test('resolveRuntimeConfig resolve BOT_INTERNAL_HOST customizado', async () => {
+  const result = resolveRuntimeConfig({
+    env: {
+      COMPANY_ID,
+      BOT_INSTANCE_ID: 'tenant-a',
+      BOT_INTERNAL_HOST: 'bot-host-custom',
+      INTERNAL_API_KEY: 'secret',
+    },
+    cwd: '/tmp/nexus-bot',
+  });
+  assert.equal(result.internalHost, 'bot-host-custom');
+});
+
+test('resolveRuntimeConfig fallback de BOT_INTERNAL_HOST em Docker', async () => {
+  const os = require('os');
+  const result = resolveRuntimeConfig({
+    env: {
+      COMPANY_ID,
+      BOT_INSTANCE_ID: 'tenant-a',
+      DB_HOST: 'db', // Simula ambiente Docker
+      INTERNAL_API_KEY: 'secret',
+    },
+    cwd: '/tmp/nexus-bot',
+  });
+  assert.equal(result.internalHost, os.hostname());
+});
+
+test('DatabaseService.updateBotStatus persiste os novos campos internal_host e readiness', async () => {
+  const db = require('../services/DatabaseService');
+  const originalQuery = db.pool.query;
+
+  try {
+    let queryExecuted = false;
+    db.pool.query = async (text, params) => {
+      if (text.includes('INSERT INTO bot_status')) {
+        queryExecuted = true;
+        // params: companyId, botInstanceId, status, qr_code, qrRequired, health, runtime, sessionPath, internalPort, internalHost, readiness
+        assert.equal(params[0], COMPANY_ID);
+        assert.equal(params[1], 'tenant-a');
+        assert.equal(params[9], 'bot-host-custom');
+        assert.equal(params[10], 'ready');
+      }
+      return { rowCount: 1, rows: [] };
+    };
+
+    await db.updateBotStatus('online', null, {
+      companyId: COMPANY_ID,
+      botInstanceId: 'tenant-a',
+      internalHost: 'bot-host-custom',
+      readiness: 'ready',
+    });
+
+    assert.equal(queryExecuted, true);
+  } finally {
+    db.pool.query = originalQuery;
+  }
+});

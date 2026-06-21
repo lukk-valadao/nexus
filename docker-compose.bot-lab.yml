@@ -11,8 +11,12 @@ services:
       - BOT_INSTANCE_ID=tenant-a
       - BOT_SESSION_PATH=/app/.sessions/tenant-a
       - BOT_INTERNAL_PORT=3010
+      - BOT_INTERNAL_HOST=bot_tenant_a
       - INTERNAL_API_KEY=${INTERNAL_API_KEY:-dev-admin-key}
       - API_BASE_URL=${API_BASE_URL:-http://api:3001}
+    labels:
+      - "nexus.company_id=11111111-1111-4111-8111-111111111111"
+      - "nexus.bot_instance_id=tenant-a"
     volumes:
       - bot_sessions_tenant_a:/app/.sessions
       - /etc/machine-id:/etc/machine-id:ro
@@ -50,8 +54,12 @@ services:
       - BOT_INSTANCE_ID=tenant-b
       - BOT_SESSION_PATH=/app/.sessions/tenant-b
       - BOT_INTERNAL_PORT=3011
+      - BOT_INTERNAL_HOST=bot_tenant_b
       - INTERNAL_API_KEY=${INTERNAL_API_KEY:-dev-admin-key}
       - API_BASE_URL=${API_BASE_URL:-http://api:3001}
+    labels:
+      - "nexus.company_id=22222222-2222-4222-8222-222222222222"
+      - "nexus.bot_instance_id=tenant-b"
     volumes:
       - bot_sessions_tenant_b:/app/.sessions
       - /etc/machine-id:/etc/machine-id:ro

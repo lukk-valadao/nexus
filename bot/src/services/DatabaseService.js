@@ -341,6 +341,8 @@ class DatabaseService {
         const runtime = String(options.runtime || 'message-router').trim();
         const sessionPath = options.sessionPath ? String(options.sessionPath).trim() : null;
         const internalPort = Number.isInteger(options.internalPort) ? options.internalPort : Number.parseInt(options.internalPort, 10) || null;
+        const internalHost = options.internalHost ? String(options.internalHost).trim() : null;
+        const readiness = options.readiness || (status === 'online' ? 'ready' : 'not_ready');
 
         const values = [
             companyId,
@@ -352,6 +354,8 @@ class DatabaseService {
             runtime,
             sessionPath,
             internalPort,
+            internalHost,
+            readiness,
         ];
 
         const query = `
@@ -365,10 +369,13 @@ class DatabaseService {
                 runtime,
                 session_path,
                 internal_port,
+                internal_host,
+                readiness,
                 last_seen,
+                last_heartbeat_at,
                 last_update
             )
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
             ON CONFLICT (company_id, bot_instance_id) DO UPDATE SET
                 status = EXCLUDED.status,
                 qr_code = EXCLUDED.qr_code,
@@ -377,7 +384,10 @@ class DatabaseService {
                 runtime = EXCLUDED.runtime,
                 session_path = EXCLUDED.session_path,
                 internal_port = EXCLUDED.internal_port,
+                internal_host = EXCLUDED.internal_host,
+                readiness = EXCLUDED.readiness,
                 last_seen = CURRENT_TIMESTAMP,
+                last_heartbeat_at = CURRENT_TIMESTAMP,
                 last_update = CURRENT_TIMESTAMP
         `;
 

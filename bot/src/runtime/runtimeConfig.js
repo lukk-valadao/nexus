@@ -1,4 +1,6 @@
 const path = require('path');
+const fs = require('fs');
+const os = require('os');
 const { BotTenantContext } = require('../tenant/BotTenantContext');
 
 const BOT_INSTANCE_ID_REGEX = /^[a-zA-Z0-9._:-]{3,120}$/;
@@ -50,6 +52,21 @@ function resolveBotInternalPort(env = process.env) {
   return port;
 }
 
+function resolveBotInternalHost(env = process.env) {
+  const explicit = String(env.BOT_INTERNAL_HOST || '').trim();
+  if (explicit) return explicit;
+
+  const isDocker = fs.existsSync('/.dockerenv') || env.DB_HOST === 'db';
+  if (isDocker) {
+    try {
+      return os.hostname();
+    } catch (err) {
+      return 'localhost';
+    }
+  }
+  return 'localhost';
+}
+
 function resolveRuntimeConfig({ env = process.env, cwd = process.cwd() } = {}) {
   const tenantContext = new BotTenantContext({ env });
 
@@ -77,6 +94,7 @@ function resolveRuntimeConfig({ env = process.env, cwd = process.cwd() } = {}) {
     botInstanceId,
     sessionPath,
     internalPort: resolveBotInternalPort(env),
+    internalHost: resolveBotInternalHost(env),
     runtimeName: 'message-router',
     apiBaseUrl: resolveApiBaseUrl(env),
     internalApiKey: resolveInternalApiKey(env),
@@ -89,8 +107,10 @@ module.exports = {
   BOT_INTERNAL_PORT_MIN,
   resolveApiBaseUrl,
   resolveBotInternalPort,
+  resolveBotInternalHost,
   resolveBotSessionPath,
   resolveInternalApiKey,
   resolveRuntimeConfig,
   validateBotInstanceId,
 };
+

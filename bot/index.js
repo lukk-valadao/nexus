@@ -65,6 +65,9 @@ const client = new Client({
 // === RUNTIME CANÔNICO DE MENSAGENS ===
 let botRuntime;
 let botReady = false;
+let currentBotStatus = 'starting';
+let qrImageBase64Cache = null;
+let heartbeatIntervalId = null;
 const internalPort = runtimeConfig.internalPort;
 
 function buildRuntimeStatusPayload(overrides = {}) {
@@ -74,8 +77,43 @@ function buildRuntimeStatusPayload(overrides = {}) {
     runtime: runtimeConfig.runtimeName,
     sessionPath: runtimeConfig.sessionPath,
     internalPort,
+    internalHost: runtimeConfig.internalHost,
     ...overrides,
   };
+}
+
+function startHeartbeatLoop() {
+  if (heartbeatIntervalId) return;
+
+  heartbeatIntervalId = setInterval(async () => {
+    try {
+      const isOnline = botReady;
+      const status = currentBotStatus;
+      const qrRequired = (status === 'waiting_qr');
+      const health = isOnline ? 'healthy' : (status === 'starting' ? 'starting' : (status === 'waiting_qr' ? 'waiting_qr' : 'disconnected'));
+      const readiness = isOnline ? 'ready' : 'not_ready';
+
+      await db.updateBotStatus(status, qrImageBase64Cache, {
+        ...buildRuntimeStatusPayload(),
+        qrRequired,
+        health,
+        readiness,
+      });
+      console.log(`[HEARTBEAT] Ping updated for ${runtimeConfig.botInstanceId} (${status})`);
+    } catch (err) {
+      console.error('[HEARTBEAT] Failed to update heartbeat status:', err.message);
+    }
+  }, 30000);
+
+  const stopHeartbeat = () => {
+    if (heartbeatIntervalId) {
+      clearInterval(heartbeatIntervalId);
+      heartbeatIntervalId = null;
+      console.log('[HEARTBEAT] Stopped heartbeat loop.');
+    }
+  };
+  process.on('SIGINT', stopHeartbeat);
+  process.on('SIGTERM', stopHeartbeat);
 }
 
 function normalizePhoneDigits(value) {
@@ -237,6 +275,7 @@ client.on("message", async (msg) => {
 // === EVENTOS ===
 client.on("qr", async (qr) => {
   botReady = false;
+  currentBotStatus = 'waiting_qr';
   console.log("📲 Escaneie o QR Code:");
   qrcodeTerminal.generate(qr, { small: true });
   
@@ -250,10 +289,12 @@ client.on("qr", async (qr) => {
         light: '#FFFFFF'
       }
     });
+    qrImageBase64Cache = qrImageBase64;
     await db.updateBotStatus('waiting_qr', qrImageBase64, {
       ...buildRuntimeStatusPayload(),
       qrRequired: true,
       health: 'waiting_qr',
+      readiness: 'not_ready',
     });
   } catch (err) {
     console.error('Erro ao gerar imagem QR:', err);
@@ -262,21 +303,27 @@ client.on("qr", async (qr) => {
 
 client.on("ready", async () => {
   botReady = true;
+  currentBotStatus = 'online';
+  qrImageBase64Cache = null;
   console.log(`✅ ${CONFIGS.company?.empresa?.nome || 'Bot'} - Online!`);
   await db.updateBotStatus('online', null, {
     ...buildRuntimeStatusPayload(),
     qrRequired: false,
     health: 'healthy',
+    readiness: 'ready',
   });
 });
 
 client.on("disconnected", async () => {
     botReady = false;
+    currentBotStatus = 'offline';
+    qrImageBase64Cache = null;
     console.log("❌ Bot desconectado!");
     await db.updateBotStatus('offline', null, {
       ...buildRuntimeStatusPayload(),
       qrRequired: false,
       health: 'disconnected',
+      readiness: 'not_ready',
     });
     setTimeout(() => {
       console.log("🔁 Tentando reconectar bot após desconexão...");
@@ -294,6 +341,7 @@ client.on("disconnected", async () => {
     ...buildRuntimeStatusPayload(),
     qrRequired: false,
     health: 'starting',
+    readiness: 'not_ready',
   });
   await carregarConfigs();
   console.log('📦 Inicializando runtime canônico do bot...', {
@@ -314,6 +362,7 @@ client.on("disconnected", async () => {
   });
   internalServer.listen(internalPort, () => {
     console.log(`📨 Canal interno de notificações ativo na porta ${internalPort}`);
+    startHeartbeatLoop();
   });
 
   // === LIMPEZA DE LOCKS DO CHROMIUM ===
