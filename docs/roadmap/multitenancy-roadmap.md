@@ -169,28 +169,27 @@ Auditoria pós-8.2 — conclusão arquitetural
 
 Fase 8.3 — Multi-Bot Operational Hardening
 
-Dentro do escopo:
+Estado implementado:
+* Registry de instâncias via banco de dados (`bot_status` com `internal_host`, `internal_port`, `enabled`).
+* Roteamento dinâmico na API (`BotDiscoveryService`) eliminando `http://bot:3010` estático.
+* Lifecycle isolado por tenant usando Docker API baseado em labels (`nexus.company_id` e `nexus.bot_instance_id`).
+* Endpoint de logs e inventário operacional agregando métricas de containers.
 
-* Bot Instance Registry
-* Bot Instance Discovery por `companyId + botInstanceId`
-* API -> Bot Routing sem hardcoded `http://bot:3010`
-* Health/readiness/stale aggregation
-* Endpoints operacionais tenant-aware
-* Fallbacks legados explícitos, observáveis e desativáveis progressivamente
-* Lifecycle básico por instância
+Atualização pós-Fase 8.4.1 — Connection State Machine
 
-Fora do escopo:
+Estado implementado:
+* Máquina de estados oficial integrada (`starting`, `waiting_qr`, `ready`, `degraded`, `auth_failure`, `disconnected`, `recovering`).
+* Persistência de estados granulares (`connection_state` e `state_changed_at` no DB).
+* Readiness derivada dinamicamente do estado de conexão.
+* Endpoint de diagnóstico interno `/internal/bot/state` disponível por container de bot.
 
-* onboarding SaaS multiempresa
-* billing
-* portal SaaS
-* gateway WhatsApp externo
-* provisionamento automático completo
-* mudanças comerciais ou de produto
+Próxima etapa recomendada — Fase 8.4.2 — Auto Recovery
 
-Próxima decisão após a 8.3:
-
-* só reavaliar onboarding SaaS quando a operação multi-bot administrável estiver concluída
+Objetivos:
+* Adicionar `RecoveryManager` dedicado para orquestrar reconexões.
+* Implementar reconexão resiliente usando Exponential Backoff com persistência de tentativas.
+* Detecção de corrupção de sessão (`session_corrupted = true`) sem destruição automática prematura de LocalAuth.
+* Estado forçado de reautenticação (`waiting_qr`) caso falhe consecutivamente, para forçar novo emparelhamento.
 
 Minha decisão técnica principal
 
@@ -206,3 +205,4 @@ Antes de nova feature grande:
 migrations + tenant context + settings tenant-aware.
 
 Sem isso, qualquer evolução futura — IA, campanha, central de inteligência, multiempresa — vai nascer em cima de areia movediça.
+

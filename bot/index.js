@@ -14,6 +14,13 @@ const http = require("http");
 const { BotTenantContext, maskPhone } = require('./src/tenant/BotTenantContext');
 const BotRuntime = require('./src/runtime/BotRuntime');
 const { resolveRuntimeConfig } = require('./src/runtime/runtimeConfig');
+const connectionStates = require('./src/runtime/connectionStates');
+const {
+  ConnectionStateManager,
+  deriveReadinessFromConnectionState,
+  deriveHealthFromConnectionState,
+  isReadyConnectionState,
+} = require('./src/runtime/ConnectionStateManager');
 
 // IRON SHELL: Verifica a validade e amarração do Hardware ANTES de seguir
 // verifyLicense();
@@ -65,10 +72,12 @@ const client = new Client({
 // === RUNTIME CANÔNICO DE MENSAGENS ===
 let botRuntime;
 let botReady = false;
-let currentBotStatus = 'starting';
 let qrImageBase64Cache = null;
 let heartbeatIntervalId = null;
+let recoveryTimeoutId = null;
+let lastHeartbeatAt = null;
 const internalPort = runtimeConfig.internalPort;
+const connectionStateManager = new ConnectionStateManager(connectionStates.STARTING);
 
 function buildRuntimeStatusPayload(overrides = {}) {
   return {
@@ -82,24 +91,79 @@ function buildRuntimeStatusPayload(overrides = {}) {
   };
 }
 
+function getConnectionStateSnapshot(overrides = {}) {
+  const connectionState = connectionStateManager.getState();
+  const since = connectionStateManager.getSince();
+  const readiness = deriveReadinessFromConnectionState(connectionState);
+
+  return {
+    status: 'online',
+    connected: isReadyConnectionState(connectionState),
+    connectionState,
+    since,
+    readiness,
+    qrRequired: connectionState === connectionStates.WAITING_QR,
+    health: deriveHealthFromConnectionState(connectionState),
+    lastHeartbeatAt,
+    ...overrides,
+  };
+}
+
+async function persistConnectionStatus(overrides = {}) {
+  const snapshot = getConnectionStateSnapshot(overrides);
+  const heartbeatAt = overrides.lastHeartbeatAt || new Date();
+
+  await db.updateBotStatus(snapshot.status, snapshot.qrCode ?? qrImageBase64Cache, {
+    ...buildRuntimeStatusPayload(),
+    qrRequired: snapshot.qrRequired,
+    health: snapshot.health,
+    connectionState: snapshot.connectionState,
+    stateChangedAt: snapshot.since,
+    lastHeartbeatAt: heartbeatAt,
+  });
+
+  lastHeartbeatAt = heartbeatAt;
+}
+
+async function transitionConnectionState(state, overrides = {}) {
+  connectionStateManager.setState(state);
+  botReady = isReadyConnectionState(connectionStateManager.getState());
+
+  if (overrides.persist === false) {
+    return;
+  }
+
+  await persistConnectionStatus(overrides);
+}
+
+function scheduleRecovery(reason, delayMs = 5000) {
+  if (recoveryTimeoutId) {
+    clearTimeout(recoveryTimeoutId);
+  }
+
+  recoveryTimeoutId = setTimeout(async () => {
+    recoveryTimeoutId = null;
+    try {
+      await transitionConnectionState(connectionStates.RECOVERING);
+      console.log('🔁 Iniciando recuperação do bot...', { reason, delayMs });
+      client.initialize().catch(err => {
+        console.error('❌ Falha na tentativa de recuperação:', err);
+        scheduleRecovery('recovery_error', 8000);
+      });
+    } catch (error) {
+      console.error('❌ Falha ao atualizar estado de recuperação:', error);
+      scheduleRecovery('state_transition_error', 8000);
+    }
+  }, delayMs);
+}
+
 function startHeartbeatLoop() {
   if (heartbeatIntervalId) return;
 
   heartbeatIntervalId = setInterval(async () => {
     try {
-      const isOnline = botReady;
-      const status = currentBotStatus;
-      const qrRequired = (status === 'waiting_qr');
-      const health = isOnline ? 'healthy' : (status === 'starting' ? 'starting' : (status === 'waiting_qr' ? 'waiting_qr' : 'disconnected'));
-      const readiness = isOnline ? 'ready' : 'not_ready';
-
-      await db.updateBotStatus(status, qrImageBase64Cache, {
-        ...buildRuntimeStatusPayload(),
-        qrRequired,
-        health,
-        readiness,
-      });
-      console.log(`[HEARTBEAT] Ping updated for ${runtimeConfig.botInstanceId} (${status})`);
+      await persistConnectionStatus();
+      console.log(`[HEARTBEAT] Ping updated for ${runtimeConfig.botInstanceId} (${connectionStateManager.getState()})`);
     } catch (err) {
       console.error('[HEARTBEAT] Failed to update heartbeat status:', err.message);
     }
@@ -110,6 +174,10 @@ function startHeartbeatLoop() {
       clearInterval(heartbeatIntervalId);
       heartbeatIntervalId = null;
       console.log('[HEARTBEAT] Stopped heartbeat loop.');
+    }
+    if (recoveryTimeoutId) {
+      clearTimeout(recoveryTimeoutId);
+      recoveryTimeoutId = null;
     }
   };
   process.on('SIGINT', stopHeartbeat);
@@ -180,13 +248,30 @@ async function sendProfessionalNotification(payload = {}) {
 }
 
 const internalServer = http.createServer((req, res) => {
+  if (req.method === 'GET' && req.url === '/internal/bot/state') {
+    const snapshot = getConnectionStateSnapshot();
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({
+      companyId: runtimeConfig.companyId,
+      botInstanceId: runtimeConfig.botInstanceId,
+      connectionState: snapshot.connectionState,
+      since: snapshot.since.toISOString(),
+      readiness: snapshot.readiness,
+    }));
+    return;
+  }
+
   if (req.method === 'GET' && req.url === '/health') {
+    const snapshot = getConnectionStateSnapshot();
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({
       ok: true,
-      status: botReady ? 'online' : 'starting',
-      connected: botReady,
-      qrRequired: botReady === false,
+      status: snapshot.status,
+      connected: snapshot.connected,
+      connectionState: snapshot.connectionState,
+      qrRequired: snapshot.qrRequired,
+      lastHeartbeatAt: snapshot.lastHeartbeatAt ? snapshot.lastHeartbeatAt.toISOString() : null,
+      readiness: snapshot.readiness,
       companyId: runtimeConfig.companyId,
       botInstanceId: runtimeConfig.botInstanceId,
       runtime: runtimeConfig.runtimeName,
@@ -274,10 +359,9 @@ client.on("message", async (msg) => {
 
 // === EVENTOS ===
 client.on("qr", async (qr) => {
-  botReady = false;
-  currentBotStatus = 'waiting_qr';
   console.log("📲 Escaneie o QR Code:");
   qrcodeTerminal.generate(qr, { small: true });
+  await transitionConnectionState(connectionStates.WAITING_QR, { qrCode: null });
   
   // Gera imagem Base64 e salva no banco
   try {
@@ -290,59 +374,40 @@ client.on("qr", async (qr) => {
       }
     });
     qrImageBase64Cache = qrImageBase64;
-    await db.updateBotStatus('waiting_qr', qrImageBase64, {
-      ...buildRuntimeStatusPayload(),
-      qrRequired: true,
-      health: 'waiting_qr',
-      readiness: 'not_ready',
-    });
+    await transitionConnectionState(connectionStates.WAITING_QR, { qrCode: qrImageBase64 });
   } catch (err) {
     console.error('Erro ao gerar imagem QR:', err);
   }
 });
 
 client.on("ready", async () => {
-  botReady = true;
-  currentBotStatus = 'online';
   qrImageBase64Cache = null;
+  await transitionConnectionState(connectionStates.READY, { qrCode: null });
   console.log(`✅ ${CONFIGS.company?.empresa?.nome || 'Bot'} - Online!`);
-  await db.updateBotStatus('online', null, {
-    ...buildRuntimeStatusPayload(),
-    qrRequired: false,
-    health: 'healthy',
-    readiness: 'ready',
-  });
 });
 
-client.on("disconnected", async () => {
-    botReady = false;
-    currentBotStatus = 'offline';
+client.on("auth_failure", async (message) => {
+    qrImageBase64Cache = null;
+    await transitionConnectionState(connectionStates.AUTH_FAILURE, { qrCode: null });
+    console.error("❌ Falha de autenticação do WhatsApp!", message || 'auth_failure');
+    scheduleRecovery('auth_failure', 5000);
+});
+
+client.on("disconnected", async (reason) => {
     qrImageBase64Cache = null;
     console.log("❌ Bot desconectado!");
-    await db.updateBotStatus('offline', null, {
-      ...buildRuntimeStatusPayload(),
-      qrRequired: false,
-      health: 'disconnected',
-      readiness: 'not_ready',
-    });
-    setTimeout(() => {
-      console.log("🔁 Tentando reconectar bot após desconexão...");
-      client.initialize().catch(err => {
-        console.error('❌ Falha na tentativa de reconexão:', err);
-      });
-    }, 5000);
+    if (reason) {
+      console.log('[BOT] Motivo da desconexão:', reason);
+    }
+    await transitionConnectionState(connectionStates.DISCONNECTED, { qrCode: null });
+    scheduleRecovery('disconnected', 5000);
 });
 
 // === INICIALIZAÇÃO ===
 (async () => {
   console.log('🚀 Iniciando bot...');
   await fs.ensureDir(runtimeConfig.sessionPath);
-  await db.updateBotStatus('starting', null, {
-    ...buildRuntimeStatusPayload(),
-    qrRequired: false,
-    health: 'starting',
-    readiness: 'not_ready',
-  });
+  await transitionConnectionState(connectionStates.STARTING, { qrCode: null });
   await carregarConfigs();
   console.log('📦 Inicializando runtime canônico do bot...', {
     companyId: runtimeConfig.companyId,
@@ -385,12 +450,7 @@ client.on("disconnected", async () => {
   console.log('🔌 Conectando ao WhatsApp (isso pode demorar)...');
   client.initialize().catch(err => {
     console.error('❌ Erro na inicialização do cliente:', err);
-    setTimeout(() => {
-      console.log("🔁 Tentando inicializar novamente após erro...");
-      client.initialize().catch(retryErr => {
-        console.error('❌ Erro na reinicialização do cliente:', retryErr);
-      });
-    }, 8000);
+    scheduleRecovery('initialize_error', 8000);
   });
   console.log('⌛ Aguardando eventos do WhatsApp...');
 })();

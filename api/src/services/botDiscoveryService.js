@@ -12,16 +12,31 @@ function getInternalBaseUrl(row) {
 }
 
 function mapRow(row, thresholdSeconds = 60) {
+  const connectionState = row.connection_state || (row.status === 'online' ? 'ready' : 'disconnected');
+  const readiness = row.readiness || (
+    connectionState === 'starting'
+      ? 'starting'
+      : connectionState === 'waiting_qr'
+        ? 'waiting_qr'
+        : connectionState === 'ready'
+          ? 'ready'
+          : connectionState === 'recovering' || connectionState === 'degraded'
+            ? 'degraded'
+            : 'unavailable'
+  );
+
   return {
     companyId: row.company_id,
     botInstanceId: row.bot_instance_id,
     status: row.status,
+    connectionState,
     health: row.health,
-    readiness: row.readiness || 'not_ready',
+    readiness,
     internalHost: row.internal_host,
     internalPort: row.internal_port,
     internalBaseUrl: getInternalBaseUrl(row),
     lastHeartbeatAt: row.last_heartbeat_at,
+    stateChangedAt: row.state_changed_at || row.last_update || row.last_seen || null,
     lastSeen: row.last_seen,
     enabled: row.enabled !== false,
     stale: isStale(row, thresholdSeconds),

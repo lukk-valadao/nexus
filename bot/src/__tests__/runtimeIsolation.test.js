@@ -149,11 +149,12 @@ test('DatabaseService.updateBotStatus persiste os novos campos internal_host e r
     db.pool.query = async (text, params) => {
       if (text.includes('INSERT INTO bot_status')) {
         queryExecuted = true;
-        // params: companyId, botInstanceId, status, qr_code, qrRequired, health, runtime, sessionPath, internalPort, internalHost, readiness
+        // params: companyId, botInstanceId, status, qr_code, qrRequired, health, runtime, sessionPath, internalPort, internalHost, readiness, connectionState, stateChangedAt, lastHeartbeatAt
         assert.equal(params[0], COMPANY_ID);
         assert.equal(params[1], 'tenant-a');
         assert.equal(params[9], 'bot-host-custom');
         assert.equal(params[10], 'ready');
+        assert.equal(params[11], 'ready');
       }
       return { rowCount: 1, rows: [] };
     };
@@ -162,7 +163,7 @@ test('DatabaseService.updateBotStatus persiste os novos campos internal_host e r
       companyId: COMPANY_ID,
       botInstanceId: 'tenant-a',
       internalHost: 'bot-host-custom',
-      readiness: 'ready',
+      connectionState: 'ready',
     });
 
     assert.equal(queryExecuted, true);

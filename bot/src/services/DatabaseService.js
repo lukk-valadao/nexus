@@ -1,6 +1,50 @@
 const { Pool } = require('pg');
 const { SessionEncryption } = require('../security/sessionEncryption');
 const { createTenantSettingsStore, normalizeCompanyId } = require('./tenantSettingsStore');
+const connectionStates = require('../runtime/connectionStates');
+
+const LEGACY_CONNECTION_STATE_BY_STATUS = {
+    starting: connectionStates.STARTING,
+    waiting_qr: connectionStates.WAITING_QR,
+    online: connectionStates.READY,
+    offline: connectionStates.DISCONNECTED,
+};
+
+function deriveReadinessFromConnectionState(state) {
+    switch (state) {
+        case connectionStates.STARTING:
+            return 'starting';
+        case connectionStates.WAITING_QR:
+            return 'waiting_qr';
+        case connectionStates.READY:
+            return 'ready';
+        case connectionStates.RECOVERING:
+        case connectionStates.DEGRADED:
+            return 'degraded';
+        case connectionStates.AUTH_FAILURE:
+        case connectionStates.DISCONNECTED:
+        default:
+            return 'unavailable';
+    }
+}
+
+function deriveHealthFromConnectionState(state) {
+    switch (state) {
+        case connectionStates.STARTING:
+            return 'starting';
+        case connectionStates.WAITING_QR:
+            return 'waiting_qr';
+        case connectionStates.READY:
+            return 'healthy';
+        case connectionStates.RECOVERING:
+        case connectionStates.DEGRADED:
+            return 'degraded';
+        case connectionStates.AUTH_FAILURE:
+        case connectionStates.DISCONNECTED:
+        default:
+            return 'unavailable';
+    }
+}
 
 function normalizePhoneDigits(value) {
     return String(value || '').replace(/\D/g, '');
@@ -336,13 +380,20 @@ class DatabaseService {
     async updateBotStatus(status, qr_code = null, options = {}) {
         const companyId = await this._resolveCompanyId(options.companyId);
         const botInstanceId = String(options.botInstanceId || process.env.BOT_INSTANCE_ID || 'default').trim();
-        const qrRequired = options.qrRequired === true || status === 'waiting_qr';
-        const health = options.health || (status === 'online' ? 'healthy' : status === 'offline' ? 'disconnected' : 'degraded');
+        const connectionState = String(
+            options.connectionState ||
+            LEGACY_CONNECTION_STATE_BY_STATUS[status] ||
+            connectionStates.DISCONNECTED
+        ).trim();
+        const qrRequired = options.qrRequired === true || connectionState === connectionStates.WAITING_QR;
+        const health = options.health || deriveHealthFromConnectionState(connectionState);
         const runtime = String(options.runtime || 'message-router').trim();
         const sessionPath = options.sessionPath ? String(options.sessionPath).trim() : null;
         const internalPort = Number.isInteger(options.internalPort) ? options.internalPort : Number.parseInt(options.internalPort, 10) || null;
         const internalHost = options.internalHost ? String(options.internalHost).trim() : null;
-        const readiness = options.readiness || (status === 'online' ? 'ready' : 'not_ready');
+        const readiness = deriveReadinessFromConnectionState(connectionState);
+        const stateChangedAt = options.stateChangedAt ? new Date(options.stateChangedAt) : new Date();
+        const lastHeartbeatAt = options.lastHeartbeatAt ? new Date(options.lastHeartbeatAt) : new Date();
 
         const values = [
             companyId,
@@ -356,6 +407,9 @@ class DatabaseService {
             internalPort,
             internalHost,
             readiness,
+            connectionState,
+            stateChangedAt,
+            lastHeartbeatAt,
         ];
 
         const query = `
@@ -371,11 +425,13 @@ class DatabaseService {
                 internal_port,
                 internal_host,
                 readiness,
+                connection_state,
+                state_changed_at,
                 last_seen,
                 last_heartbeat_at,
                 last_update
             )
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, CURRENT_TIMESTAMP, $14, CURRENT_TIMESTAMP)
             ON CONFLICT (company_id, bot_instance_id) DO UPDATE SET
                 status = EXCLUDED.status,
                 qr_code = EXCLUDED.qr_code,
@@ -386,8 +442,10 @@ class DatabaseService {
                 internal_port = EXCLUDED.internal_port,
                 internal_host = EXCLUDED.internal_host,
                 readiness = EXCLUDED.readiness,
+                connection_state = EXCLUDED.connection_state,
+                state_changed_at = EXCLUDED.state_changed_at,
                 last_seen = CURRENT_TIMESTAMP,
-                last_heartbeat_at = CURRENT_TIMESTAMP,
+                last_heartbeat_at = EXCLUDED.last_heartbeat_at,
                 last_update = CURRENT_TIMESTAMP
         `;
 
