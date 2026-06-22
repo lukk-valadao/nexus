@@ -108,12 +108,15 @@ function buildRescheduledAppointmentMessage(appointment) {
   ].join('\n');
 }
 
+const { BotDiscoveryService } = require('./botDiscoveryService');
+
 class ProfessionalAppointmentNotificationService {
   constructor({ pool, fetchImpl = global.fetch, env = process.env, logger = console } = {}) {
     this.pool = pool;
     this.fetchImpl = fetchImpl;
     this.env = env;
     this.logger = logger;
+    this.botDiscoveryService = new BotDiscoveryService(this.pool);
   }
 
   isValidCompanyId(companyId) {
@@ -214,15 +217,15 @@ class ProfessionalAppointmentNotificationService {
     return this.notifyAppointmentEvent(appointmentInput, type);
   }
 
-  async notifyNewAppointment(appointmentInput) {
-    return this.notifyAppointmentEvent(appointmentInput, 'new_appointment');
+  async notifyNewAppointment(appointmentInput, options = {}) {
+    return this.notifyAppointmentEvent(appointmentInput, 'new_appointment', options);
   }
 
-  async notifyRescheduledAppointment(appointmentInput) {
-    return this.notifyAppointmentEvent(appointmentInput, 'rescheduled_appointment');
+  async notifyRescheduledAppointment(appointmentInput, options = {}) {
+    return this.notifyAppointmentEvent(appointmentInput, 'rescheduled_appointment', options);
   }
 
-  async notifyAppointmentEvent(appointmentInput, type = 'new_appointment') {
+  async notifyAppointmentEvent(appointmentInput, type = 'new_appointment', options = {}) {
     const appointment = await this.loadAppointment(appointmentInput);
     if (!appointment?.id || !appointment.professional_id) {
       this.logger.info?.('[NOTIFY] Skipping professional notification: missing appointment or professional', {
@@ -268,6 +271,7 @@ class ProfessionalAppointmentNotificationService {
     const message = type === 'rescheduled_appointment'
       ? buildRescheduledAppointmentMessage(appointment)
       : buildNewAppointmentMessage(appointment);
+    const requestId = options.requestId || appointmentInput?.requestId || null;
     const payload = {
       appointment_id: appointment.id,
       professional_id: professional.id,
@@ -275,6 +279,7 @@ class ProfessionalAppointmentNotificationService {
       recipient: recipientDigits,
       message,
       type,
+      company_id: appointment.company_id || appointmentInput?.company_id || appointmentInput?.companyId || null,
     };
 
     try {
@@ -309,7 +314,7 @@ class ProfessionalAppointmentNotificationService {
         return { status: 'skipped', reason: 'number_not_allowlisted' };
       }
 
-      const botResult = await this.sendViaBot(payload);
+      const botResult = await this.sendViaBot(payload, { requestId });
       await this.markLogAs(logRow.id, 'sent', { provider, payload, sentAt: new Date().toISOString() });
       this.logger.info?.('[NOTIFY] Professional notification sent', {
         appointmentId: appointment.id,
@@ -455,25 +460,103 @@ class ProfessionalAppointmentNotificationService {
     );
   }
 
-  async sendViaBot(payload) {
+  async sendViaBot(payload, options = {}) {
     if (typeof this.fetchImpl !== 'function') {
       throw new Error('fetch_unavailable');
     }
 
-    const botInternalUrl = this.env.BOT_INTERNAL_URL || 'http://bot:3010/internal/professional-notifications';
+    const companyId = payload.company_id || null;
+    const requestId = options.requestId || null;
     const apiKey = this.env.INTERNAL_API_KEY || this.env.ADMIN_API_KEY;
     if (!apiKey) {
       throw new Error('missing_admin_api_key');
     }
 
-    const response = await this.fetchImpl(botInternalUrl, {
+    let targetUrl;
+    let fallbackUsed = false;
+    let resolvedInstance = null;
+
+    if (companyId) {
+      try {
+        resolvedInstance = await this.botDiscoveryService.resolveInstance(companyId, null, { enabledOnly: false });
+        
+        if (resolvedInstance) {
+          if (!resolvedInstance.enabled) {
+            this.logger.error?.('[ROUTING FAILURE] Target bot instance is disabled', {
+              companyId,
+              botInstanceId: resolvedInstance.botInstanceId,
+              requestId,
+            });
+            throw new Error(`bot_instance_disabled:${resolvedInstance.botInstanceId}`);
+          }
+          if (resolvedInstance.stale) {
+            this.logger.error?.('[ROUTING FAILURE] Target bot instance is stale', {
+              companyId,
+              botInstanceId: resolvedInstance.botInstanceId,
+              lastHeartbeatAt: resolvedInstance.lastHeartbeatAt,
+              requestId,
+            });
+            throw new Error(`bot_instance_stale:${resolvedInstance.botInstanceId}`);
+          }
+          if (!resolvedInstance.internalHost || !resolvedInstance.internalPort) {
+            this.logger.error?.('[ROUTING FAILURE] Target bot instance registry has invalid network config', {
+              companyId,
+              botInstanceId: resolvedInstance.botInstanceId,
+              internalHost: resolvedInstance.internalHost,
+              internalPort: resolvedInstance.internalPort,
+              requestId,
+            });
+            throw new Error(`bot_instance_invalid_network_config:${resolvedInstance.botInstanceId}`);
+          }
+          targetUrl = `${resolvedInstance.internalBaseUrl}/internal/professional-notifications`;
+          this.logger.info?.('[ROUTING SUCCESS] Resolved bot instance route dynamically', {
+            companyId,
+            botInstanceId: resolvedInstance.botInstanceId,
+            internalHost: resolvedInstance.internalHost,
+            internalPort: resolvedInstance.internalPort,
+            targetUrl,
+            requestId,
+          });
+        }
+      } catch (err) {
+        if (err.message.startsWith('bot_instance_')) {
+          throw err;
+        }
+        this.logger.error?.('[ROUTING FAILURE] Discovery error during professional notification resolution', {
+          companyId,
+          error: err.message,
+          requestId,
+        });
+      }
+    }
+
+    if (!targetUrl) {
+      const fallbackUrl = this.env.BOT_INTERNAL_URL || (this.env.ALLOW_LEGACY_BOT_FALLBACK !== 'false' ? 'http://bot:3010/internal/professional-notifications' : null);
+      if (fallbackUrl) {
+        targetUrl = fallbackUrl;
+        fallbackUsed = true;
+        this.logger.warn?.('[ROUTING FALLBACK] No bot instance registered for company. Using legacy fallback', {
+          companyId,
+          targetUrl,
+          requestId,
+        });
+      } else {
+        this.logger.error?.('[ROUTING FAILURE] No bot instance registered and no fallback configured', {
+          companyId,
+          requestId,
+        });
+        throw new Error('no_bot_instance_registered');
+      }
+    }
+
+    const response = await this.fetchImpl(targetUrl, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         'x-api-key': apiKey,
         'x-internal-api-key': apiKey,
-        'x-company-id': payload.company_id || '',
-        'x-bot-instance-id': this.env.BOT_INSTANCE_ID || 'bot-primary',
+        'x-company-id': companyId || '',
+        'x-bot-instance-id': resolvedInstance ? resolvedInstance.botInstanceId : (this.env.BOT_INSTANCE_ID || 'bot-primary'),
       },
       body: JSON.stringify(payload),
     });

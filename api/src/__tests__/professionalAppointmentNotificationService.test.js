@@ -12,7 +12,7 @@ const {
   normalizeWhatsAppDigits,
 } = require('../services/ProfessionalAppointmentNotificationService');
 
-function createFakePool({ appointments = [], professionals = [] } = {}) {
+function createFakePool({ appointments = [], professionals = [], botStatuses = [] } = {}) {
   const notificationLogs = [];
   let logId = 1;
 
@@ -20,6 +20,19 @@ function createFakePool({ appointments = [], professionals = [] } = {}) {
     notificationLogs,
     async query(text, params) {
       const sql = String(text || '').toLowerCase();
+
+      if (sql.includes('select * from bot_status')) {
+        const companyId = params[0];
+        let rows = botStatuses.filter((item) => item.company_id === companyId);
+        if (sql.includes('enabled = true')) {
+          rows = rows.filter((item) => item.enabled !== false);
+        }
+        if (params[1]) {
+          rows = rows.filter((item) => item.bot_instance_id === params[1]);
+        }
+        rows.sort((a, b) => new Date(b.last_heartbeat_at) - new Date(a.last_heartbeat_at));
+        return { rowCount: rows.length, rows };
+      }
 
       if (sql.includes('select * from appointments where id = $1')) {
         const appointment = appointments.find((item) => item.id === params[0]);
@@ -124,8 +137,8 @@ function createFakePool({ appointments = [], professionals = [] } = {}) {
   };
 }
 
-function createService({ env = {}, appointments, professionals, fetchImpl } = {}) {
-  const pool = createFakePool({ appointments, professionals });
+function createService({ env = {}, appointments, professionals, botStatuses = [], fetchImpl } = {}) {
+  const pool = createFakePool({ appointments, professionals, botStatuses });
   const service = new ProfessionalAppointmentNotificationService({
     pool,
     fetchImpl,
@@ -136,7 +149,7 @@ function createService({ env = {}, appointments, professionals, fetchImpl } = {}
       NODE_ENV: 'test',
       ...env,
     },
-    logger: { error() {} },
+    logger: { error() {}, warn() {}, info() {} },
   });
 
   return { pool, service };
@@ -553,4 +566,216 @@ test('deduplicates rescheduled notifications for the same appointment', async ()
   assert.equal(second.reason, 'duplicate_notification');
   assert.equal(pool.notificationLogs.length, 1);
   assert.equal(pool.notificationLogs[0].type, 'rescheduled_appointment');
+});
+
+test('resolveInstance returns correct destination and dynamic routing success works', async () => {
+  const appointment = {
+    id: 'appt-route-success',
+    company_id: 'e5e8e811-1a3b-48bb-a8a2-710f27914f6b',
+    professional_id: 'prof-route-success',
+    status: 'scheduled',
+    customer_name: 'Success Client',
+    service_name: 'Corte',
+  };
+  const professional = {
+    id: 'prof-route-success',
+    name: 'Success Prof',
+    phone: '5541999999999',
+    whatsapp_number: '5541999999999',
+    notify_new_appointments: true,
+  };
+  const botStatuses = [
+    {
+      company_id: 'e5e8e811-1a3b-48bb-a8a2-710f27914f6b',
+      bot_instance_id: 'bot-success',
+      internal_host: 'bot_tenant_success',
+      internal_port: 3012,
+      enabled: true,
+      last_heartbeat_at: new Date().toISOString(), // Fresh
+      readiness: 'ready',
+    }
+  ];
+
+  const sentPayloads = [];
+  const { service } = createService({
+    appointments: [appointment],
+    professionals: [professional],
+    botStatuses,
+    env: { NOTIFICATION_PROVIDER: 'whatsapp', NODE_ENV: 'production' },
+    fetchImpl: async (url, options) => {
+      sentPayloads.push({ url, options });
+      return { ok: true, json: async () => ({ success: true }) };
+    },
+  });
+
+  const result = await service.notifyNewAppointment(appointment, { requestId: 'req-success-123' });
+
+  assert.equal(result.status, 'sent');
+  assert.equal(sentPayloads.length, 1);
+  assert.equal(sentPayloads[0].url, 'http://bot_tenant_success:3012/internal/professional-notifications');
+  assert.equal(sentPayloads[0].options.headers['x-bot-instance-id'], 'bot-success');
+});
+
+test('stale blocks sending', async () => {
+  const appointment = {
+    id: 'appt-route-stale',
+    company_id: 'e5e8e811-1a3b-48bb-a8a2-710f27914f6c',
+    professional_id: 'prof-route-stale',
+    status: 'scheduled',
+    customer_name: 'Stale Client',
+    service_name: 'Corte',
+  };
+  const professional = {
+    id: 'prof-route-stale',
+    name: 'Stale Prof',
+    phone: '5541999999999',
+    whatsapp_number: '5541999999999',
+    notify_new_appointments: true,
+  };
+  const botStatuses = [
+    {
+      company_id: 'e5e8e811-1a3b-48bb-a8a2-710f27914f6c',
+      bot_instance_id: 'bot-stale',
+      internal_host: 'bot_tenant_stale',
+      internal_port: 3012,
+      enabled: true,
+      last_heartbeat_at: new Date(Date.now() - 70000).toISOString(), // 70s ago -> stale (> 60s)
+      readiness: 'ready',
+    }
+  ];
+
+  const { service } = createService({
+    appointments: [appointment],
+    professionals: [professional],
+    botStatuses,
+    env: { NOTIFICATION_PROVIDER: 'whatsapp', NODE_ENV: 'production' },
+    fetchImpl: async () => {
+      throw new Error('should not be called');
+    },
+  });
+
+  const result = await service.notifyNewAppointment(appointment);
+  assert.equal(result.status, 'failed');
+  assert.match(result.reason, /bot_instance_stale/);
+});
+
+test('disabled blocks sending', async () => {
+  const appointment = {
+    id: 'appt-route-disabled',
+    company_id: 'e5e8e811-1a3b-48bb-a8a2-710f27914f6d',
+    professional_id: 'prof-route-disabled',
+    status: 'scheduled',
+    customer_name: 'Disabled Client',
+    service_name: 'Corte',
+  };
+  const professional = {
+    id: 'prof-route-disabled',
+    name: 'Disabled Prof',
+    phone: '5541999999999',
+    whatsapp_number: '5541999999999',
+    notify_new_appointments: true,
+  };
+  const botStatuses = [
+    {
+      company_id: 'e5e8e811-1a3b-48bb-a8a2-710f27914f6d',
+      bot_instance_id: 'bot-disabled',
+      internal_host: 'bot_tenant_disabled',
+      internal_port: 3012,
+      enabled: false, // Disabled
+      last_heartbeat_at: new Date().toISOString(),
+      readiness: 'ready',
+    }
+  ];
+
+  const { service } = createService({
+    appointments: [appointment],
+    professionals: [professional],
+    botStatuses,
+    env: { NOTIFICATION_PROVIDER: 'whatsapp', NODE_ENV: 'production' },
+    fetchImpl: async () => {
+      throw new Error('should not be called');
+    },
+  });
+
+  const result = await service.notifyNewAppointment(appointment);
+  assert.equal(result.status, 'failed');
+  assert.match(result.reason, /bot_instance_disabled/);
+});
+
+test('fallback legado funciona', async () => {
+  const appointment = {
+    id: 'appt-route-fallback',
+    company_id: 'e5e8e811-1a3b-48bb-a8a2-710f27914f6e',
+    professional_id: 'prof-route-fallback',
+    status: 'scheduled',
+    customer_name: 'Fallback Client',
+    service_name: 'Corte',
+  };
+  const professional = {
+    id: 'prof-route-fallback',
+    name: 'Fallback Prof',
+    phone: '5541999999999',
+    whatsapp_number: '5541999999999',
+    notify_new_appointments: true,
+  };
+  const botStatuses = []; // No registered instances
+
+  const sentPayloads = [];
+  const { service } = createService({
+    appointments: [appointment],
+    professionals: [professional],
+    botStatuses,
+    env: {
+      NOTIFICATION_PROVIDER: 'whatsapp',
+      NODE_ENV: 'production',
+      BOT_INTERNAL_URL: 'http://fallback-legacy-bot:9999/internal/professional-notifications',
+    },
+    fetchImpl: async (url, options) => {
+      sentPayloads.push({ url, options });
+      return { ok: true, json: async () => ({ success: true }) };
+    },
+  });
+
+  const result = await service.notifyNewAppointment(appointment);
+  assert.equal(result.status, 'sent');
+  assert.equal(sentPayloads.length, 1);
+  assert.equal(sentPayloads[0].url, 'http://fallback-legacy-bot:9999/internal/professional-notifications');
+});
+
+test('ausência de instância gera erro esperado', async () => {
+  const appointment = {
+    id: 'appt-route-missing',
+    company_id: 'e5e8e811-1a3b-48bb-a8a2-710f27914f6f',
+    professional_id: 'prof-route-missing',
+    status: 'scheduled',
+    customer_name: 'Missing Client',
+    service_name: 'Corte',
+  };
+  const professional = {
+    id: 'prof-route-missing',
+    name: 'Missing Prof',
+    phone: '5541999999999',
+    whatsapp_number: '5541999999999',
+    notify_new_appointments: true,
+  };
+  const botStatuses = []; // No registered instances
+
+  const { service } = createService({
+    appointments: [appointment],
+    professionals: [professional],
+    botStatuses,
+    env: {
+      NOTIFICATION_PROVIDER: 'whatsapp',
+      NODE_ENV: 'production',
+      BOT_INTERNAL_URL: '', // Clear fallback URL
+      ALLOW_LEGACY_BOT_FALLBACK: 'false',
+    },
+    fetchImpl: async () => {
+      throw new Error('should not be called');
+    },
+  });
+
+  const result = await service.notifyNewAppointment(appointment);
+  assert.equal(result.status, 'failed');
+  assert.match(result.reason, /no_bot_instance_registered/);
 });

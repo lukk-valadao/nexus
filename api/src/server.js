@@ -145,6 +145,8 @@ app.use('/bot_assets', express.static('/app/bot_assets'));
 const databaseRouter = require('./db/databaseRouter');
 const pool = databaseRouter.getWritePool();
 app.locals.pool = pool;
+const { BotDiscoveryService } = require('./services/botDiscoveryService');
+const botDiscoveryService = new BotDiscoveryService(pool);
 const migrationsTableName = process.env.MIGRATIONS_TABLE || 'nexus_schema_migrations';
 const securityEventStore = observability.createPostgresEventStore(pool);
 const professionalAppointmentNotificationService = new ProfessionalAppointmentNotificationService({ pool });
@@ -909,20 +911,84 @@ async function getTenantSettings(req, options = {}) {
     });
 }
 
-async function invalidateBotSettingsCache(companyId) {
-    const internalPort = Number(process.env.BOT_INTERNAL_PORT || 3010);
+async function invalidateBotSettingsCache(companyId, requestId = null) {
     const apiKey = process.env.INTERNAL_API_KEY || process.env.ADMIN_API_KEY;
     if (!apiKey) return;
 
+    let targetUrl;
+    let fallbackUsed = false;
+    let resolvedInstance = null;
+
     try {
-        const response = await fetch(`http://bot:${internalPort}/internal/settings/cache/invalidate`, {
+        resolvedInstance = await botDiscoveryService.resolveInstance(companyId, null, { enabledOnly: false });
+        
+        if (resolvedInstance) {
+            if (!resolvedInstance.enabled) {
+                console.error('[ROUTING FAILURE] Target bot instance is disabled', {
+                    companyId,
+                    botInstanceId: resolvedInstance.botInstanceId,
+                    requestId,
+                });
+                return;
+            }
+            if (resolvedInstance.stale) {
+                console.error('[ROUTING FAILURE] Target bot instance is stale', {
+                    companyId,
+                    botInstanceId: resolvedInstance.botInstanceId,
+                    lastHeartbeatAt: resolvedInstance.lastHeartbeatAt,
+                    requestId,
+                });
+                return;
+            }
+            if (!resolvedInstance.internalHost || !resolvedInstance.internalPort) {
+                console.error('[ROUTING FAILURE] Target bot instance registry has invalid network config', {
+                    companyId,
+                    botInstanceId: resolvedInstance.botInstanceId,
+                    internalHost: resolvedInstance.internalHost,
+                    internalPort: resolvedInstance.internalPort,
+                    requestId,
+                });
+                return;
+            }
+            targetUrl = `${resolvedInstance.internalBaseUrl}/internal/settings/cache/invalidate`;
+            console.log('[ROUTING SUCCESS] Resolved bot instance route dynamically', {
+                companyId,
+                botInstanceId: resolvedInstance.botInstanceId,
+                internalHost: resolvedInstance.internalHost,
+                internalPort: resolvedInstance.internalPort,
+                targetUrl,
+                requestId,
+            });
+        } else {
+            const internalPort = Number(process.env.BOT_INTERNAL_PORT || 3010);
+            targetUrl = `http://bot:${internalPort}/internal/settings/cache/invalidate`;
+            fallbackUsed = true;
+            console.warn('[ROUTING FALLBACK] No bot instance registered for company. Using legacy fallback', {
+                companyId,
+                targetUrl,
+                requestId,
+            });
+        }
+    } catch (discoveryError) {
+        console.error('[ROUTING FAILURE] Discovery error during settings invalidation resolution', {
+            companyId,
+            error: discoveryError.message,
+            requestId,
+        });
+        const internalPort = Number(process.env.BOT_INTERNAL_PORT || 3010);
+        targetUrl = `http://bot:${internalPort}/internal/settings/cache/invalidate`;
+        fallbackUsed = true;
+    }
+
+    try {
+        const response = await fetch(targetUrl, {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
                 'x-api-key': apiKey,
                 'x-internal-api-key': apiKey,
                 'x-company-id': companyId,
-                'x-bot-instance-id': process.env.BOT_INSTANCE_ID || 'bot-primary',
+                'x-bot-instance-id': resolvedInstance ? resolvedInstance.botInstanceId : (process.env.BOT_INSTANCE_ID || 'bot-primary'),
             },
             body: JSON.stringify({ companyId }),
         });
@@ -931,12 +997,18 @@ async function invalidateBotSettingsCache(companyId) {
             console.warn('[SETTINGS CACHE] Bot cache invalidation returned non-OK status', {
                 companyId,
                 status: response.status,
+                targetUrl,
+                fallbackUsed,
+                requestId,
             });
         }
     } catch (error) {
         console.warn('[SETTINGS CACHE] Failed to notify bot cache invalidation', {
             companyId,
             error: error.message,
+            targetUrl,
+            fallbackUsed,
+            requestId,
         });
     }
 }
