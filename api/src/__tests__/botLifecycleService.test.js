@@ -7,9 +7,12 @@ function createMocks({ botStatuses = [], containers = [] } = {}) {
     async query(text, params) {
       const sql = String(text || '').toLowerCase();
       if (sql.includes('select * from bot_status')) {
-        const companyId = params[0];
-        let rows = botStatuses.filter(item => item.company_id === companyId);
-        if (params[1]) {
+        let rows = [...botStatuses];
+        if (params && params[0]) {
+          const companyId = params[0];
+          rows = rows.filter(item => item.company_id === companyId);
+        }
+        if (params && params[1]) {
           rows = rows.filter(item => item.bot_instance_id === params[1]);
         }
         return { rows };
@@ -47,6 +50,13 @@ function createMocks({ botStatuses = [], containers = [] } = {}) {
         },
         async restart() {
           actionCalls.push({ id, action: 'restart' });
+        },
+        async logs(options) {
+          const payload = `log line: tail=${options.tail || 100}`;
+          const header = Buffer.alloc(8);
+          header.writeUInt8(1, 0);
+          header.writeUInt32BE(payload.length, 4);
+          return Buffer.concat([header, Buffer.from(payload)]);
         }
       };
     }
@@ -232,4 +242,101 @@ test('resolveContainer throws error on nonexistent instance', async () => {
     () => service.resolveContainer('nonexistent-company', 'nonexistent-inst'),
     /Bot instance not found/
   );
+});
+
+test('getInventory consolidates inventory and aggregates health status correctly', async () => {
+  const botStatuses = [
+    {
+      company_id: 'company-a',
+      bot_instance_id: 'inst-a',
+      internal_host: 'bot_tenant_a',
+      internal_port: 3010,
+      enabled: true,
+      health: 'healthy',
+      readiness: 'ready',
+      last_heartbeat_at: new Date().toISOString(),
+      stale: false,
+    },
+    {
+      company_id: 'company-b',
+      bot_instance_id: 'inst-b',
+      internal_host: 'bot_tenant_b',
+      internal_port: 3011,
+      enabled: false, // disabled
+      health: 'unhealthy',
+      readiness: 'not_ready',
+      last_heartbeat_at: new Date(Date.now() - 70000).toISOString(), // stale
+      stale: true,
+    }
+  ];
+
+  const containers = [
+    {
+      Id: 'cont-a',
+      Names: ['/nexus-bot-tenant-a-1'],
+      Labels: {
+        'nexus.company_id': 'company-a',
+        'nexus.bot_instance_id': 'inst-a'
+      },
+      State: 'running'
+    },
+    {
+      Id: 'cont-b',
+      Names: ['/nexus-bot-tenant-b-1'],
+      Labels: {
+        'nexus.company_id': 'company-b',
+        'nexus.bot_instance_id': 'inst-b'
+      },
+      State: 'exited'
+    }
+  ];
+
+  const { mockPool, mockDocker } = createMocks({ botStatuses, containers });
+  const service = new BotLifecycleService({ pool: mockPool, docker: mockDocker });
+
+  const inventory = await service.getInventory();
+
+  assert.equal(inventory.summary.total, 2);
+  assert.equal(inventory.summary.running, 1);
+  assert.equal(inventory.summary.stopped, 1);
+  assert.equal(inventory.summary.stale, 1);
+  assert.equal(inventory.summary.disabled, 1);
+  assert.equal(inventory.summary.ready, 1);
+  assert.equal(inventory.summary.not_ready, 1);
+
+  assert.equal(inventory.instances.length, 2);
+  assert.equal(inventory.instances[0].companyId, 'company-a');
+  assert.equal(inventory.instances[0].status, 'running');
+  assert.equal(inventory.instances[1].companyId, 'company-b');
+  assert.equal(inventory.instances[1].status, 'exited');
+});
+
+test('getLogs returns container logs successfully', async () => {
+  const botStatuses = [
+    {
+      company_id: 'company-a',
+      bot_instance_id: 'inst-a',
+      internal_host: 'bot_tenant_a',
+      internal_port: 3010,
+      enabled: true,
+      last_heartbeat_at: new Date().toISOString()
+    }
+  ];
+
+  const containers = [
+    {
+      Id: 'cont-123',
+      Names: ['/nexus-bot-tenant-a-1'],
+      Labels: {
+        'nexus.company_id': 'company-a',
+        'nexus.bot_instance_id': 'inst-a'
+      }
+    }
+  ];
+
+  const { mockPool, mockDocker } = createMocks({ botStatuses, containers });
+  const service = new BotLifecycleService({ pool: mockPool, docker: mockDocker });
+
+  const logs = await service.getLogs('company-a', 'inst-a', 250);
+  assert.match(logs, /log line: tail=250/);
 });

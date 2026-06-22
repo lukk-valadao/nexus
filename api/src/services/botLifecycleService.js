@@ -148,6 +148,131 @@ class BotLifecycleService {
 
     return { success: true };
   }
+
+  async getInventory() {
+    const discovery = new BotDiscoveryService(this.pool);
+    const dbInstances = await discovery.listInstances({ enabledOnly: false });
+    
+    const containers = await this.docker.listContainers({ all: true });
+
+    const instances = [];
+    let running = 0;
+    let stopped = 0;
+    let stale = 0;
+    let disabled = 0;
+    let ready = 0;
+    let not_ready = 0;
+
+    for (const dbInstance of dbInstances) {
+      let containerMatch = containers.find(c =>
+        c.Labels?.['nexus.company_id'] === dbInstance.companyId &&
+        c.Labels?.['nexus.bot_instance_id'] === dbInstance.botInstanceId
+      );
+
+      if (!containerMatch && dbInstance.internalHost) {
+        containerMatch = containers.find(c =>
+          c.Labels?.['com.docker.compose.service'] === dbInstance.internalHost
+        );
+      }
+
+      if (!containerMatch && dbInstance.internalHost) {
+        containerMatch = containers.find(c =>
+          c.Names?.some(name => name.includes(dbInstance.internalHost))
+        );
+      }
+
+      const isInstanceStale = dbInstance.stale;
+      const isInstanceEnabled = dbInstance.enabled;
+      
+      if (!isInstanceEnabled) {
+        disabled++;
+      }
+      
+      if (isInstanceStale) {
+        stale++;
+      }
+
+      const status = containerMatch ? (containerMatch.State || containerMatch.Status) : 'not_found';
+      if (status === 'running') {
+        running++;
+      } else {
+        stopped++;
+      }
+
+      if (dbInstance.readiness === 'ready') {
+        ready++;
+      } else {
+        not_ready++;
+      }
+
+      instances.push({
+        companyId: dbInstance.companyId,
+        botInstanceId: dbInstance.botInstanceId,
+        internalHost: dbInstance.internalHost,
+        internalPort: dbInstance.internalPort,
+        status,
+        health: dbInstance.health || 'unknown',
+        readiness: dbInstance.readiness || 'not_ready',
+        enabled: isInstanceEnabled,
+        stale: isInstanceStale,
+        lastHeartbeatAt: dbInstance.lastHeartbeatAt,
+        sessionPath: dbInstance.sessionPath,
+        runtime: dbInstance.runtime,
+        containerName: containerMatch ? (containerMatch.Names ? containerMatch.Names[0] : null) : null,
+        containerState: containerMatch ? containerMatch.State : null
+      });
+    }
+
+    return {
+      summary: {
+        total: dbInstances.length,
+        running,
+        stopped,
+        stale,
+        disabled,
+        ready,
+        not_ready
+      },
+      instances
+    };
+  }
+
+  async getLogs(companyId, botInstanceId, tail = 100) {
+    const container = await this.resolveContainer(companyId, botInstanceId);
+    const logsBuffer = await container.logs({
+      stdout: true,
+      stderr: true,
+      tail: tail,
+      follow: false
+    });
+    
+    let offset = 0;
+    let stdout = '';
+    let stderr = '';
+    
+    while (offset < logsBuffer.length) {
+      if (offset + 8 > logsBuffer.length) break;
+      const type = logsBuffer.readUInt8(offset);
+      const size = logsBuffer.readUInt32BE(offset + 4);
+      offset += 8;
+      
+      if (offset + size > logsBuffer.length) break;
+      const content = logsBuffer.toString('utf8', offset, offset + size);
+      offset += size;
+      
+      if (type === 2) {
+        stderr += content;
+      } else {
+        stdout += content;
+      }
+    }
+    
+    if (stdout === '' && stderr === '' && logsBuffer.length > 0) {
+      return logsBuffer.toString('utf8');
+    }
+    
+    return stdout + stderr;
+  }
 }
 
 module.exports = {

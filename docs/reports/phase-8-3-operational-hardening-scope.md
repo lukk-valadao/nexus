@@ -231,6 +231,39 @@ Na Etapa 1, estabelecemos com sucesso as fundações operacionais do **Bot Insta
    * Cálculo dinâmico do `internalBaseUrl` resultante do host e da porta de cada bot ativo.
 6. **Suíte de Testes Unitários Completa**:
    * Testes criados no bot e na API validando comportamento do registry, cálculo de stale, resolução de hostnames e persistência de dados.
-
 ### Próximos Passos (Fase 8.3):
-* **Roteamento Dinâmico (Etapa 2)**: Integrar o `BotDiscoveryService` na API real substituindo o fallback estático de `BOT_INTERNAL_URL` em `ProfessionalAppointmentNotificationService.js` e em `invalidateBotSettingsCache`.
+* **Operational Observability (Etapa 4)**: Concluída com sucesso a entrega de inventário, agregação de saúde e logs básicos por instância.
+
+---
+
+## 10. Status de Implementação — Etapa 2: Dynamic API → Bot Routing (Concluído)
+
+Integrado o `BotDiscoveryService` nos pontos críticos de comunicação da API para o Bot:
+
+1. **Roteamento Dinâmico de Notificações**: O serviço `ProfessionalAppointmentNotificationService.js` foi refatorado para utilizar `BotDiscoveryService.resolveInstance` resolvendo a URL dinâmica baseada no `companyId` do agendamento.
+2. **Invalidação de Cache de Configurações**: A rota de invalidade de cache em `server.js` foi atualizada para buscar dinamicamente o endereço interno da instância afetada antes do disparo HTTP.
+3. **Validações e Guardrails**: Adicionadas validações estritas para bloquear tráfego para instâncias que estejam `disabled` (inativas) ou `stale` (heartbeat expirado). Na ausência de instâncias válidas, erros operacionais são explicitamente lançados e capturados de forma segura.
+
+---
+
+## 11. Status de Implementação — Etapa 3: Tenant-aware Bot Lifecycle Management (Concluído)
+
+Removida a dependência operacional do serviço único `'bot'` nas operações administrativas:
+
+1. **BotLifecycleService**: Centralizou a lógica de controle operacional e resolução de estado real.
+2. **Docker Labels Resolution**: Resolução dinâmica do container usando labels `nexus.company_id` e `nexus.bot_instance_id` via Docker API. Mantido fallback seguro para o serviço legado caso as labels não estejam presentes.
+3. **Controle Operacional Isolado**: Ações de `start`, `stop` e `restart` via `/api/bot/control` agora são restritas ao respectivo container do tenant, impedindo que operações em um tenant afetem os demais. Bloqueio absoluto de controle em instâncias marcadas como `enabled = false`.
+
+---
+
+## 12. Status de Implementação — Etapa 4: Operational Observability (Concluído)
+
+Implementação de observabilidade operacional consolidada para múltiplos bots:
+
+1. **Inventory API**: Endpoint `/api/bot/inventory` consolidado que varre todas as instâncias cadastradas combinando dados de status do banco com estado real dos containers Docker. Retorna detalhes de runtime, host/porta, health, stale, readiness e informações do Docker daemon. (Nota: Entradas legadas órfãs sem `companyId`/`botInstanceId` no banco de dados são listadas e reportadas corretamente com `status: 'not_found'` e `stale: true`, sem interromper a consolidação).
+2. **Health Aggregation**: Retorna resumo de saúde coletivo (`total`, `running`, `stopped`, `stale`, `disabled`, `ready`, `not_ready`).
+3. **Logs por Instância**: Endpoint `/api/bot/logs` para consulta segura de logs via Docker API por `companyId` + `botInstanceId` com parâmetro `tail` validado e limitado (mínimo 1, máximo 1000 linhas) para proteção de recursos.
+4. **Segurança de Acesso**: Protegido sob os mesmos middlewares administrativos por token ou chave de API global (`x-api-key`).
+
+### Fora de Escopo Entregue nesta Fase:
+* Não foi implementado painel frontend, streaming WebSocket/SSE, dashboards no SaaS, Prometheus/Grafana, ou persistência de logs em banco de dados, conforme as restrições da Fase 8.3.

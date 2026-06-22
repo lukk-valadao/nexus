@@ -2952,6 +2952,37 @@ app.post('/api/bot/control', validateBody(containerControlSchema), async (req, r
     }
 });
 
+app.get('/api/bot/inventory', async (req, res) => {
+    try {
+        const inventory = await botLifecycleService.getInventory();
+        res.json(inventory);
+    } catch (err) {
+        console.error('[INVENTORY ERROR]', err.message);
+        res.status(500).json({ error: 'Failed to fetch bot inventory' });
+    }
+});
+
+app.get('/api/bot/logs', async (req, res) => {
+    const companyId = req.query.companyId || req.tenant?.companyId || req.headers['x-company-id'] || req.headers['x-tenant-id'] || null;
+    const botInstanceId = req.query.botInstanceId || req.headers['x-bot-instance-id'] || null;
+    const tailParam = req.query.tail ? parseInt(req.query.tail, 10) : 100;
+
+    if (Number.isNaN(tailParam) || tailParam < 1 || tailParam > 1000) {
+        return res.status(400).json({ error: 'Parameter tail must be an integer between 1 and 1000' });
+    }
+
+    try {
+        const logs = await botLifecycleService.getLogs(companyId, botInstanceId, tailParam);
+        res.type('text/plain').send(logs);
+    } catch (err) {
+        if (err.code === 'BOT_INSTANCE_NOT_FOUND' || err.code === 'CONTAINER_NOT_FOUND') {
+            return res.status(err.statusCode || 404).json({ error: err.message });
+        }
+        console.error('[LOGS ERROR]', err.message);
+        res.status(500).json({ error: 'Failed to fetch logs' });
+    }
+});
+
 // === ROUTES FOR SYSTEM CONTROL (MASTER CORE) ===
 app.post('/api/system/control', validateBody(systemControlSchema), async (req, res) => {
     const { action } = req.body; // wipe, export, restart_all
