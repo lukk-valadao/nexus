@@ -1,0 +1,235 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { BotLifecycleService } = require('../services/botLifecycleService');
+
+function createMocks({ botStatuses = [], containers = [] } = {}) {
+  const mockPool = {
+    async query(text, params) {
+      const sql = String(text || '').toLowerCase();
+      if (sql.includes('select * from bot_status')) {
+        const companyId = params[0];
+        let rows = botStatuses.filter(item => item.company_id === companyId);
+        if (params[1]) {
+          rows = rows.filter(item => item.bot_instance_id === params[1]);
+        }
+        return { rows };
+      }
+      throw new Error(`Unhandled SQL: ${text}`);
+    }
+  };
+
+  const actionCalls = [];
+  const mockDocker = {
+    async listContainers() {
+      return containers;
+    },
+    getContainer(id) {
+      const c = containers.find(item => item.Id === id);
+      return {
+        id,
+        async inspect() {
+          return {
+            Id: id,
+            Name: c.Names ? c.Names[0] : `/${id}`,
+            State: {
+              Status: c.State?.Status || 'running',
+              Running: c.State?.Running !== false,
+              StartedAt: new Date().toISOString(),
+              ExitCode: 0
+            }
+          };
+        },
+        async start() {
+          actionCalls.push({ id, action: 'start' });
+        },
+        async stop() {
+          actionCalls.push({ id, action: 'stop' });
+        },
+        async restart() {
+          actionCalls.push({ id, action: 'restart' });
+        }
+      };
+    }
+  };
+
+  return { mockPool, mockDocker, actionCalls };
+}
+
+test('resolveContainer resolves by docker labels first', async () => {
+  const botStatuses = [
+    {
+      company_id: 'company-a',
+      bot_instance_id: 'inst-a',
+      internal_host: 'bot_tenant_a',
+      internal_port: 3010,
+      enabled: true,
+      last_heartbeat_at: new Date().toISOString()
+    }
+  ];
+
+  const containers = [
+    {
+      Id: 'cont-123',
+      Names: ['/nexus-bot-tenant-a-1'],
+      Labels: {
+        'nexus.company_id': 'company-a',
+        'nexus.bot_instance_id': 'inst-a',
+        'com.docker.compose.service': 'bot_tenant_a'
+      }
+    }
+  ];
+
+  const { mockPool, mockDocker } = createMocks({ botStatuses, containers });
+  const service = new BotLifecycleService({ pool: mockPool, docker: mockDocker });
+
+  const container = await service.resolveContainer('company-a', 'inst-a');
+  assert.equal(container.id, 'cont-123');
+});
+
+test('resolveContainer falls back to internalHost if labels missing', async () => {
+  const botStatuses = [
+    {
+      company_id: 'company-b',
+      bot_instance_id: 'inst-b',
+      internal_host: 'bot_tenant_b',
+      internal_port: 3011,
+      enabled: true,
+      last_heartbeat_at: new Date().toISOString()
+    }
+  ];
+
+  const containers = [
+    {
+      Id: 'cont-456',
+      Names: ['/nexus-bot-tenant-b-1'],
+      Labels: {
+        'com.docker.compose.service': 'bot_tenant_b'
+      }
+    }
+  ];
+
+  const { mockPool, mockDocker } = createMocks({ botStatuses, containers });
+  const service = new BotLifecycleService({ pool: mockPool, docker: mockDocker });
+
+  const container = await service.resolveContainer('company-b', 'inst-b');
+  assert.equal(container.id, 'cont-456');
+});
+
+test('getStatus returns detailed observability status', async () => {
+  const botStatuses = [
+    {
+      company_id: 'company-a',
+      bot_instance_id: 'inst-a',
+      internal_host: 'bot_tenant_a',
+      internal_port: 3010,
+      enabled: true,
+      health: 'healthy',
+      readiness: 'ready',
+      last_heartbeat_at: new Date().toISOString()
+    }
+  ];
+
+  const containers = [
+    {
+      Id: 'cont-123',
+      Names: ['/nexus-bot-tenant-a-1'],
+      Labels: {
+        'nexus.company_id': 'company-a',
+        'nexus.bot_instance_id': 'inst-a'
+      },
+      State: {
+        Status: 'running',
+        Running: true
+      }
+    }
+  ];
+
+  const { mockPool, mockDocker } = createMocks({ botStatuses, containers });
+  const service = new BotLifecycleService({ pool: mockPool, docker: mockDocker });
+
+  const status = await service.getStatus('company-a', 'inst-a');
+  assert.equal(status.companyId, 'company-a');
+  assert.equal(status.botInstanceId, 'inst-a');
+  assert.equal(status.status, 'running');
+  assert.equal(status.health, 'healthy');
+  assert.equal(status.readiness, 'ready');
+  assert.equal(status.stale, false);
+});
+
+test('controlAction executes start, stop, restart operations', async () => {
+  const botStatuses = [
+    {
+      company_id: 'company-a',
+      bot_instance_id: 'inst-a',
+      internal_host: 'bot_tenant_a',
+      internal_port: 3010,
+      enabled: true,
+      last_heartbeat_at: new Date().toISOString()
+    }
+  ];
+
+  const containers = [
+    {
+      Id: 'cont-123',
+      Names: ['/nexus-bot-tenant-a-1'],
+      Labels: {
+        'nexus.company_id': 'company-a',
+        'nexus.bot_instance_id': 'inst-a'
+      }
+    }
+  ];
+
+  const { mockPool, mockDocker, actionCalls } = createMocks({ botStatuses, containers });
+  const service = new BotLifecycleService({ pool: mockPool, docker: mockDocker });
+
+  await service.controlAction('company-a', 'inst-a', 'restart');
+  await service.controlAction('company-a', 'inst-a', 'stop');
+  await service.controlAction('company-a', 'inst-a', 'start');
+
+  assert.equal(actionCalls.length, 3);
+  assert.equal(actionCalls[0].action, 'restart');
+  assert.equal(actionCalls[1].action, 'stop');
+  assert.equal(actionCalls[2].action, 'start');
+});
+
+test('controlAction blocks operations on disabled instance', async () => {
+  const botStatuses = [
+    {
+      company_id: 'company-disabled',
+      bot_instance_id: 'inst-disabled',
+      internal_host: 'bot_tenant_disabled',
+      internal_port: 3010,
+      enabled: false, // Disabled
+      last_heartbeat_at: new Date().toISOString()
+    }
+  ];
+
+  const containers = [
+    {
+      Id: 'cont-disabled',
+      Names: ['/nexus-bot-tenant-disabled-1'],
+      Labels: {
+        'nexus.company_id': 'company-disabled',
+        'nexus.bot_instance_id': 'inst-disabled'
+      }
+    }
+  ];
+
+  const { mockPool, mockDocker } = createMocks({ botStatuses, containers });
+  const service = new BotLifecycleService({ pool: mockPool, docker: mockDocker });
+
+  await assert.rejects(
+    () => service.controlAction('company-disabled', 'inst-disabled', 'restart'),
+    /is disabled and cannot perform/
+  );
+});
+
+test('resolveContainer throws error on nonexistent instance', async () => {
+  const { mockPool, mockDocker } = createMocks({ botStatuses: [], containers: [] });
+  const service = new BotLifecycleService({ pool: mockPool, docker: mockDocker });
+
+  await assert.rejects(
+    () => service.resolveContainer('nonexistent-company', 'nonexistent-inst'),
+    /Bot instance not found/
+  );
+});

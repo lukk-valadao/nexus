@@ -167,6 +167,8 @@ const voucherGenerateSchema = z.object({
 
 const containerControlSchema = z.object({
   action: z.enum(['start', 'stop', 'restart']),
+  companyId: z.string().uuid().optional().nullable(),
+  botInstanceId: z.string().max(120).optional().nullable(),
 });
 
 const systemControlSchema = z.object({

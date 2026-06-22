@@ -147,6 +147,8 @@ const pool = databaseRouter.getWritePool();
 app.locals.pool = pool;
 const { BotDiscoveryService } = require('./services/botDiscoveryService');
 const botDiscoveryService = new BotDiscoveryService(pool);
+const { BotLifecycleService } = require('./services/botLifecycleService');
+const botLifecycleService = new BotLifecycleService({ pool, docker });
 const migrationsTableName = process.env.MIGRATIONS_TABLE || 'nexus_schema_migrations';
 const securityEventStore = observability.createPostgresEventStore(pool);
 const professionalAppointmentNotificationService = new ProfessionalAppointmentNotificationService({ pool });
@@ -2920,19 +2922,14 @@ app.get('/api/bot/status', async (req, res) => {
 // === ROUTES FOR BOT CONTAINER CONTROL ===
 app.get('/api/bot/container-status', async (req, res) => {
     try {
-        const container = await getComposeContainer('bot');
-        const data = await container.inspect();
-        res.json({
-            id: data.Id,
-            name: data.Name,
-            status: data.State.Status, // running, exited, paused, etc
-            running: data.State.Running,
-            startedAt: data.State.StartedAt,
-            exitCode: data.State.ExitCode
-        });
+        const companyId = req.query.companyId || req.tenant?.companyId || req.headers['x-company-id'] || req.headers['x-tenant-id'] || null;
+        const botInstanceId = req.query.botInstanceId || req.headers['x-bot-instance-id'] || null;
+
+        const status = await botLifecycleService.getStatus(companyId, botInstanceId);
+        res.json(status);
     } catch (err) {
-        if (err.statusCode === 404) {
-            return res.json({ status: 'not_found', running: false });
+        if (err.code === 'BOT_INSTANCE_NOT_FOUND' || err.code === 'CONTAINER_NOT_FOUND') {
+            return res.status(err.statusCode || 404).json({ error: err.message });
         }
         console.error('[DOCKER ERROR]', err.message);
         res.status(500).json({ error: 'Failed to fetch container status' });
@@ -2940,22 +2937,16 @@ app.get('/api/bot/container-status', async (req, res) => {
 });
 
 app.post('/api/bot/control', validateBody(containerControlSchema), async (req, res) => {
-    const { action } = req.body; // start, stop, restart
+    const { action, companyId, botInstanceId } = req.body;
     
     try {
-        const container = await getComposeContainer('bot');
-        
-        if (action === 'start') {
-            await container.start();
-        } else if (action === 'stop') {
-            await container.stop();
-        } else if (action === 'restart') {
-            await container.restart();
-        }
-
-        console.log(`[DOCKER AUDIT] Action ${action} performed on bot service by IP: ${req.ip}`);
+        await botLifecycleService.controlAction(companyId, botInstanceId, action);
+        console.log(`[DOCKER AUDIT] Action ${action} performed on bot service (companyId: ${companyId || 'legacy'}, instanceId: ${botInstanceId || 'legacy'}) by IP: ${req.ip}`);
         res.json({ success: true, message: `Container ${action}ed successfully` });
     } catch (err) {
+        if (err.code === 'BOT_INSTANCE_NOT_FOUND' || err.code === 'BOT_INSTANCE_DISABLED' || err.code === 'CONTAINER_NOT_FOUND') {
+            return res.status(err.statusCode || 400).json({ error: err.message });
+        }
         console.error(`[DOCKER ERROR] Action ${action} failed:`, err.message);
         res.status(500).json({ error: `Failed to ${action} container: ${err.reason || err.message}` });
     }
