@@ -61,7 +61,7 @@ const registrationApprovalSchema = z.object({
     if (typeof value !== 'string') return value;
     const trimmed = value.trim();
     return trimmed === '' ? undefined : trimmed;
-  }, z.string().optional()),
+  }, z.string().min(8).max(200).optional()),
   reviewNotes: optionalTrimmedString(4000),
 });
 

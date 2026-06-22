@@ -254,7 +254,7 @@ export default function RegistrationRequests() {
 
     const payload = compactPayload(buildApprovalPayload(approvalForm));
     if (payload.temporaryPassword && payload.temporaryPassword.length < 8) {
-      // senha temporária opcional sem validação estrita no frontend ainda
+      setApprovalError('A senha temporária precisa ter pelo menos 8 caracteres.');
       return;
     }
 

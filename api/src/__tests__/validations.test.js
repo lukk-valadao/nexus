@@ -3,6 +3,8 @@ const assert = require('node:assert/strict');
 const {
   authLoginSchema,
   companyRegistrationRequestSchema,
+  registrationApprovalSchema,
+  registrationRejectionSchema,
   dbRowBodySchema,
   exportRecipientSchema,
   appointmentStatusSchema,
@@ -13,6 +15,10 @@ const {
 test('authLoginSchema accepts valid credentials payload', () => {
   const result = authLoginSchema.parse({ login: 'admin@example.com', password: 'secret123' });
   assert.equal(result.login, 'admin@example.com');
+});
+
+test('authLoginSchema rejects missing password', () => {
+  assert.throws(() => authLoginSchema.parse({ login: 'admin' }));
 });
 
 test('companyRegistrationRequestSchema accepts minimal valid payload', () => {
@@ -34,8 +40,31 @@ test('companyRegistrationRequestSchema rejects invalid email', () => {
   }));
 });
 
-test('authLoginSchema rejects missing password', () => {
-  assert.throws(() => authLoginSchema.parse({ login: 'admin' }));
+test('registrationApprovalSchema accepts optional temporary password and notes', () => {
+  const result = registrationApprovalSchema.parse({
+    temporaryPassword: 'TempPass123!',
+    reviewNotes: 'Liberado para QA',
+  });
+
+  assert.equal(result.temporaryPassword, 'TempPass123!');
+});
+
+test('registrationRejectionSchema accepts optional reason', () => {
+  const result = registrationRejectionSchema.parse({
+    reason: 'Duplicado comercial',
+  });
+
+  assert.equal(result.reason, 'Duplicado comercial');
+});
+
+test('registrationApprovalSchema treats empty strings as omitted fields', () => {
+  const result = registrationApprovalSchema.parse({
+    temporaryPassword: '   ',
+    reviewNotes: '',
+  });
+
+  assert.equal(result.temporaryPassword, undefined);
+  assert.equal(result.reviewNotes, undefined);
 });
 
 test('dbRowBodySchema rejects unsafe column names', () => {
