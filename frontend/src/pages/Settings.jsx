@@ -1,7 +1,73 @@
-import { useEffect, useState, useCallback, memo, useMemo, useRef } from 'react';
+import { useEffect, useState, useCallback, memo, useMemo } from 'react';
 import { Save, Smartphone, Building2, ListTree, MapPin, RefreshCw, AlertCircle, CheckCircle2, ChevronDown, ChevronRight, ChevronUp, MessageSquare, Brain, Shield, Zap, Sliders, Code, Key, Terminal, Settings2, Activity, Trash2, Download, PlusCircle, Monitor, UserPlus, Sparkles, UserCheck, Briefcase, Scissors, Users, Calendar, Clock, DollarSign, ArrowRight, Upload, Lock, ShieldCheck, ShoppingBag, Maximize2, X } from 'lucide-react';
 
 import { API_URL, fetchWithAuth, getCurrentUser } from '../api';
+
+const BOT_NOT_REGISTERED_STATES = new Set(['not_registered', 'not_configured']);
+
+const DEFAULT_SETTINGS = {
+  company: {
+    empresa: {
+      nome: '',
+      dash_logo_url: '',
+      newLogoBase64: '',
+      formas_pagamento: [],
+    },
+    principal: {},
+  },
+  menu: {
+    principal: [],
+  },
+  services: {
+    lista: [],
+  },
+  intents: {},
+  flows: {},
+  triggers: {},
+  ai: {
+    enabled: false,
+    provider_config: {},
+  },
+  messages: {
+    greetings: {},
+    flow_control: {},
+    fallbacks: {},
+    conversational: {
+      saudacoes_triggers: [],
+      despedidas_triggers: [],
+      agradecimentos_triggers: [],
+      confirmacoes_triggers: [],
+      meta_triggers: [],
+      quem_sou_eu: [],
+      saudacao_respostas: [],
+      despedida_respostas: [],
+      agradecimento_respostas: [],
+    },
+    fim_fluxo: [''],
+  },
+  gallery: {
+    cortes: [],
+  },
+};
+
+function mergeSettingsDefaults(base, incoming) {
+  if (Array.isArray(base)) {
+    return Array.isArray(incoming) ? incoming : base;
+  }
+
+  if (base && typeof base === 'object') {
+    const source = incoming && typeof incoming === 'object' && !Array.isArray(incoming) ? incoming : {};
+    const result = { ...source };
+
+    Object.keys(base).forEach((key) => {
+      result[key] = mergeSettingsDefaults(base[key], source[key]);
+    });
+
+    return result;
+  }
+
+  return incoming !== undefined ? incoming : base;
+}
 
 const AI_TEMPLATES = {
   openrouter: {
@@ -17,6 +83,87 @@ const AI_TEMPLATES = {
     model: "gpt-4o-mini"
   }
 };
+
+function formatTimestamp(value) {
+  if (!value) return 'n/d';
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) return 'n/d';
+  return parsed.toLocaleString('pt-BR');
+}
+
+function getConnectionVisualState(botStatus, isQrExpired, timeSinceLastUpdate) {
+  const connectionState = botStatus?.connectionState || 'disconnected';
+
+  if (botStatus?.registered === false || BOT_NOT_REGISTERED_STATES.has(connectionState)) {
+    return {
+      dot: 'bg-sky-400 shadow-[0_0_10px_#38bdf8]',
+      text: 'text-sky-300',
+      label: 'Bot ainda não ativado',
+    };
+  }
+
+  if (connectionState === 'ready') {
+    return {
+      dot: 'bg-emerald-500 shadow-[0_0_10px_#10b981] animate-pulse',
+      text: 'text-emerald-400',
+      label: 'Conectado',
+    };
+  }
+
+  if (connectionState === 'waiting_qr') {
+    if (isQrExpired) {
+      return {
+        dot: 'bg-rose-500 shadow-[0_0_10px_#f43f5e]',
+        text: 'text-rose-400',
+        label: 'QR expirado',
+      };
+    }
+
+    if (timeSinceLastUpdate <= 5) {
+      return {
+        dot: 'bg-sky-400 shadow-[0_0_10px_#38bdf8] animate-pulse',
+        text: 'text-sky-400',
+        label: 'QR atualizado',
+      };
+    }
+
+    return {
+      dot: 'bg-amber-500 shadow-[0_0_10px_#f59e0b] animate-pulse',
+      text: 'text-amber-400',
+      label: 'Aguardando escaneamento...',
+    };
+  }
+
+  if (connectionState === 'recovering' || connectionState === 'degraded') {
+    return {
+      dot: 'bg-sky-500 shadow-[0_0_10px_#0ea5e9] animate-pulse',
+      text: 'text-sky-400',
+      label: 'Em recuperação',
+    };
+  }
+
+  if (connectionState === 'auth_failure') {
+    return {
+      dot: 'bg-rose-500 shadow-[0_0_10px_#f43f5e]',
+      text: 'text-rose-400',
+      label: 'Falha de autenticação',
+    };
+  }
+
+  if (connectionState === 'starting') {
+    return {
+      dot: 'bg-cyan-500 shadow-[0_0_10px_#06b6d4] animate-pulse',
+      text: 'text-cyan-400',
+      label: 'Iniciando',
+    };
+  }
+
+  return {
+    dot: 'bg-red-500',
+    text: 'text-red-400',
+    label: 'Desconectado',
+  };
+}
 
 // === COMPONENTES AUXILIARES (DEFINIDOS FORA PARA EVITAR REMOUNT) ===
 
@@ -924,6 +1071,13 @@ const renderTextArea = (category, keyPath, label, draftSettings, updateDraft, pl
   );
 };
 
+const EmptyCollectionState = memo(({ title, description }) => (
+  <div className="glass-panel p-8 rounded-[2.5rem] border border-dashed border-[#262626] text-center space-y-3">
+    <p className="text-white font-semibold">{title}</p>
+    <p className="text-sm text-neutral-400 max-w-xl mx-auto">{description}</p>
+  </div>
+));
+
 
 export default function Settings() {
   const [settings, setSettings] = useState(null);
@@ -948,7 +1102,6 @@ export default function Settings() {
   // MODAIS E FORMULÁRIOS (NOVO - ESTADO NO PAI PARA ESTABILIDADE)
   const [showProfModal, setShowProfModal] = useState(false);
   const [showAddMemberModal, setShowAddMemberModal] = useState(false);
-  const containerStatusInFlightRef = useRef(false);
   const [showServiceModal, setShowServiceModal] = useState(false);
   const [showProductModal, setShowProductModal] = useState(false);
   const [showUserModal, setShowUserModal] = useState(false);
@@ -964,13 +1117,12 @@ export default function Settings() {
   const [openAccordion, setOpenAccordion] = useState(null);
   const [jsonText, setJsonText] = useState('');
   const [jsonError, setJsonError] = useState(null);
-  const [containerStatus, setContainerStatus] = useState(null);
   const [botStatus, setBotStatus] = useState(null);
   const [activeIntentKey, setActiveIntentKey] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [controlLoading, setControlLoading] = useState(null); // 'start', 'stop', 'restart'
   const [systemMessage, setSystemMessage] = useState(null);
   const [analysisContext, setAnalysisContext] = useState('');
+  const [qrRefreshBusy, setQrRefreshBusy] = useState(false);
 
   // === ESTADOS E HOOKS PARA QR CODE AMPLIADO ===
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -981,14 +1133,15 @@ export default function Settings() {
   const closeModal = useCallback(() => setIsModalOpen(false), []);
 
   useEffect(() => {
-    if (botStatus?.status !== 'waiting_qr') {
+    if (botStatus?.connectionState !== 'waiting_qr') {
       setTimeSinceLastUpdate(0);
       return;
     }
 
     const calcElapsed = () => {
-      if (!botStatus?.last_update) return 0;
-      const elapsed = Math.floor((new Date() - new Date(botStatus.last_update)) / 1000);
+      const timestamp = botStatus?.lastUpdate || botStatus?.lastHeartbeatAt;
+      if (!timestamp) return 0;
+      const elapsed = Math.floor((new Date() - new Date(timestamp)) / 1000);
       return elapsed > 0 ? elapsed : 0;
     };
 
@@ -999,13 +1152,13 @@ export default function Settings() {
     }, 1000);
 
     return () => clearInterval(interval);
-  }, [botStatus?.last_update, botStatus?.status]);
+  }, [botStatus?.lastUpdate, botStatus?.lastHeartbeatAt, botStatus?.connectionState]);
 
   useEffect(() => {
-    if (botStatus?.status === 'waiting_qr' && botStatus?.qr_code) {
+    if (botStatus?.connectionState === 'waiting_qr' && botStatus?.qrCode) {
       setLastQrSeenAt(Date.now());
     }
-  }, [botStatus?.status, botStatus?.qr_code]);
+  }, [botStatus?.connectionState, botStatus?.qrCode]);
 
   useEffect(() => {
     const handleKeyDown = (e) => {
@@ -1023,7 +1176,9 @@ export default function Settings() {
 
   // Frontend should expire by "last QR seen" instead of backend timestamp to avoid false expiration.
   const qrAgeSeconds = lastQrSeenAt ? Math.floor((Date.now() - lastQrSeenAt) / 1000) : 0;
-  const isQrExpired = botStatus?.status === 'waiting_qr' && qrAgeSeconds > 120;
+  const isQrExpired = botStatus?.connectionState === 'waiting_qr' && (botStatus?.qrAvailable === false || qrAgeSeconds > 120);
+  const connectionVisualState = getConnectionVisualState(botStatus, isQrExpired, timeSinceLastUpdate);
+  const isBotNotRegistered = botStatus?.registered === false || BOT_NOT_REGISTERED_STATES.has(botStatus?.connectionState);
 
   // Busca configurações do bot
   const fetchSettings = useCallback(() => {
@@ -1035,93 +1190,135 @@ export default function Settings() {
       })
       .then(d => {
         console.log("[SETTINGS] Data loaded successfully. Keys:", Object.keys(d));
-        setSettings(d);
-        setDraftSettings(JSON.parse(JSON.stringify(d)));
+        const normalizedSettings = mergeSettingsDefaults(DEFAULT_SETTINGS, d || {});
+        setSettings(normalizedSettings);
+        setDraftSettings(JSON.parse(JSON.stringify(normalizedSettings)));
 
-        if (d.ai?.provider_config) {
-          setJsonText(JSON.stringify(d.ai.provider_config, null, 2));
+        if (normalizedSettings.ai?.provider_config) {
+          setJsonText(JSON.stringify(normalizedSettings.ai.provider_config, null, 2));
         }
 
         setLoading(false);
       })
       .catch(e => {
         console.error("[SETTINGS] Fetch Error:", e);
+        const fallbackSettings = mergeSettingsDefaults(DEFAULT_SETTINGS, {});
+        setSettings(fallbackSettings);
+        setDraftSettings(JSON.parse(JSON.stringify(fallbackSettings)));
         setLoading(false);
       });
   }, []);
 
   const fetchBotStatus = useCallback(() => {
     fetchWithAuth(`${API_URL}/api/bot/status`)
-      .then(r => r.json())
+      .then(async (r) => {
+        const data = await r.json();
+        if (!r.ok) {
+          throw new Error(data.error || 'Falha ao consultar status do bot');
+        }
+        return data;
+      })
       .then(d => setBotStatus(d))
-      .catch(e => console.error(e));
+      .catch((e) => {
+        console.error(e);
+        setBotStatus({
+          registered: false,
+          connectionState: 'not_registered',
+          readiness: 'not_configured',
+          operationalStatus: 'not_configured',
+          status: 'not_registered',
+          qrAvailable: false,
+          message: 'Bot ainda não ativado',
+        });
+      })
   }, []);
 
-  const fetchContainerStatus = useCallback(() => {
-    if (containerStatusInFlightRef.current) return;
-    containerStatusInFlightRef.current = true;
-    fetchWithAuth(`${API_URL}/api/bot/container-status`)
-      .then(r => r.json())
-      .then(d => setContainerStatus(d))
-      .catch(e => console.error(e))
-      .finally(() => {
-        // Avoid piling up pending requests when Docker status is slow in production.
-        containerStatusInFlightRef.current = false;
-      });
-  }, []);
-
-  const handleContainerControl = useCallback(async (action) => {
-    if (!window.confirm(`Tem certeza que deseja ${action === 'stop' ? 'DESLIGAR' : action === 'restart' ? 'REINICIAR' : 'LIGAR'} o serviço do Bot?`)) return;
-
-    setControlLoading(action);
-    try {
-      const res = await fetchWithAuth(`${API_URL}/api/bot/control`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action })
-      });
-
-      if (res.ok) {
-        setTimeout(() => {
-          fetchContainerStatus();
-          fetchBotStatus();
-          setControlLoading(null);
-        }, 2000);
-      } else {
-        const err = await res.json();
-        alert(`Erro: ${err.error}`);
-        setControlLoading(null);
-      }
-    } catch (e) {
-      console.error(e);
-      setControlLoading(null);
-    }
-  }, [fetchBotStatus, fetchContainerStatus]);
-
-  useEffect(() => {
-    fetchSettings();
+  const scheduleBotStatusRefresh = useCallback(() => {
     fetchBotStatus();
-    fetchContainerStatus();
-  }, [fetchSettings, fetchBotStatus, fetchContainerStatus]);
+    window.setTimeout(fetchBotStatus, 1500);
+    window.setTimeout(fetchBotStatus, 4000);
+  }, [fetchBotStatus]);
 
   useEffect(() => {
-    if (controlLoading) return;
+    fetchBotStatus();
+  }, [fetchBotStatus]);
 
-    // Bot status can refresh frequently.
+  useEffect(() => {
     const botStatusInterval = setInterval(() => {
       fetchBotStatus();
     }, 5000);
 
-    // Container status is slower on VPS (docker inspect), so poll less often.
-    const containerStatusInterval = setInterval(() => {
-      fetchContainerStatus();
-    }, 20000);
-
     return () => {
       clearInterval(botStatusInterval);
-      clearInterval(containerStatusInterval);
     };
-  }, [controlLoading, fetchBotStatus, fetchContainerStatus]);
+  }, [fetchBotStatus]);
+
+  const currentUser = getCurrentUser();
+  const botOrientation = useMemo(() => {
+    switch (botStatus?.connectionState) {
+      case 'ready':
+        return 'O bot está conectado e respondendo pelo runtime tenant-aware atual.';
+      case 'waiting_qr':
+        return botStatus?.qrAvailable === false
+          ? 'O runtime continua aguardando autenticação, mas o QR anterior expirou da memória. Gere um novo QR para continuar.'
+          : 'Escaneie o QR Code abaixo para concluir a sessão do WhatsApp deste bot.';
+      case 'recovering':
+      case 'degraded':
+        return 'O runtime está tentando se recuperar. Acompanhe o heartbeat e aguarde a estabilização.';
+      case 'auth_failure':
+        return 'A autenticação da sessão falhou. Refaça a sessão escaneando um novo QR assim que ele estiver disponível.';
+      case 'starting':
+        return 'O runtime está iniciando. O status deve evoluir automaticamente nos próximos instantes.';
+      case 'not_registered':
+        return 'Sua empresa foi aprovada, mas o bot ainda não foi ativado. A conexão do WhatsApp será configurada manualmente pelo time Nexus em uma próxima etapa.';
+      case 'disconnected':
+        return 'O bot reportou desconexão. Verifique a sessão do WhatsApp e o registry do tenant.';
+      default:
+        return botStatus?.registered === false
+          ? 'Sua empresa foi aprovada, mas ainda não existe bot registrado para este tenant.'
+          : 'Status do bot indisponível no momento.';
+    }
+  }, [botStatus]);
+
+  const handleRefreshQr = useCallback(async () => {
+    if (botStatus?.connectionState !== 'waiting_qr') {
+      setSystemMessage({ type: 'error', text: 'O QR só pode ser renovado quando o bot estiver aguardando autenticação.' });
+      return;
+    }
+
+    setQrRefreshBusy(true);
+
+    try {
+      const response = await fetchWithAuth(`${API_URL}/api/bot/qr/refresh`, {
+        method: 'POST',
+        body: JSON.stringify({
+          companyId: botStatus?.companyId || currentUser?.company_id || null,
+          botInstanceId: botStatus?.botInstanceId || null,
+        }),
+      });
+
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(payload.error || 'Falha ao solicitar um novo QR.');
+      }
+
+      setSystemMessage({
+        type: 'success',
+        text: payload.available
+          ? 'Novo QR solicitado com sucesso. Escaneie assim que ele aparecer.'
+          : 'Solicitação enviada ao runtime. Aguarde alguns segundos para o próximo QR.',
+      });
+      scheduleBotStatusRefresh();
+    } catch (error) {
+      setSystemMessage({ type: 'error', text: error.message || 'Falha ao renovar QR.' });
+    } finally {
+      setQrRefreshBusy(false);
+    }
+  }, [botStatus, currentUser?.company_id, scheduleBotStatusRefresh]);
+
+  useEffect(() => {
+    fetchSettings();
+  }, [fetchSettings]);
 
   // BUSCA DADOS DE INTELIGÊNCIA (NOVO)
   useEffect(() => {
@@ -1734,7 +1931,7 @@ export default function Settings() {
       <header className="flex justify-between items-center border-b border-[#262626] pb-6">
         <div>
           <h1 className="text-3xl font-bold bg-clip-text text-transparent bg-gradient-to-r from-white to-gray-400">Configurações do Sistema</h1>
-          <p className="text-neutral-400 mt-1">Gerencie a identidade e automação do seu Whatabotz.</p>
+          <p className="text-neutral-400 mt-1">Gerencie a identidade e automação do seu Nexus.</p>
         </div>
       </header>
 
@@ -1765,29 +1962,14 @@ export default function Settings() {
               <div className="space-y-2">
                 <h2 className="text-2xl font-bold text-white">Status da Conexão</h2>
                 <div className="flex items-center justify-center gap-2">
-                  <div className={`w-3 h-3 rounded-full ${
-                    botStatus?.status === 'online' ? 'bg-emerald-500 shadow-[0_0_10px_#10b981] animate-pulse' :
-                    (botStatus?.status === 'waiting_qr' && isQrExpired) ? 'bg-rose-500 shadow-[0_0_10px_#f43f5e]' :
-                    (botStatus?.status === 'waiting_qr' && timeSinceLastUpdate <= 5) ? 'bg-sky-400 shadow-[0_0_10px_#38bdf8] animate-pulse' :
-                    botStatus?.status === 'waiting_qr' ? 'bg-amber-500 shadow-[0_0_10px_#f59e0b] animate-pulse' :
-                    'bg-red-500'
-                  }`} />
-                  <span className={`uppercase text-xs font-bold tracking-widest ${
-                    botStatus?.status === 'online' ? 'text-emerald-400' :
-                    (botStatus?.status === 'waiting_qr' && isQrExpired) ? 'text-rose-400' :
-                    (botStatus?.status === 'waiting_qr' && timeSinceLastUpdate <= 5) ? 'text-sky-400' :
-                    botStatus?.status === 'waiting_qr' ? 'text-amber-400' : 'text-red-400'
-                  }`}>
-                    {botStatus?.status === 'online' ? 'Conectado' :
-                      (botStatus?.status === 'waiting_qr' && isQrExpired) ? 'QR expirado' :
-                      (botStatus?.status === 'waiting_qr' && timeSinceLastUpdate <= 5) ? 'QR atualizado' :
-                      botStatus?.status === 'waiting_qr' ? 'Aguardando escaneamento...' :
-                      (botStatus && botStatus.status !== 'offline') ? 'Conectado' : 'Desconectado'}
+                  <div className={`w-3 h-3 rounded-full ${connectionVisualState.dot}`} />
+                  <span className={`uppercase text-xs font-bold tracking-widest ${connectionVisualState.text}`}>
+                    {connectionVisualState.label}
                   </span>
                 </div>
               </div>
 
-              {(botStatus?.status === 'online' || (botStatus && botStatus.status !== 'waiting_qr' && botStatus.status !== 'offline')) && (
+              {botStatus?.connectionState === 'ready' && (
                 <div className="space-y-4">
                   <div className="w-24 h-24 bg-emerald-500/10 rounded-full flex items-center justify-center border border-emerald-500/20 mx-auto">
                     <Smartphone className="w-10 h-10 text-emerald-400 shadow-[0_0_20px_rgba(16,185,129,0.2)]" />
@@ -1799,14 +1981,14 @@ export default function Settings() {
                 </div>
               )}
 
-              {botStatus?.status === 'waiting_qr' && botStatus?.qr_code && (
+              {botStatus?.connectionState === 'waiting_qr' && botStatus?.qrCode && (
                 <div className="space-y-6 w-full flex flex-col items-center">
                   {isQrExpired ? (
                     /* QR CODE EXPIRADO */
                     <div className="relative w-full max-w-[360px] md:max-w-[460px] mx-auto">
                       <div className="qr-container bg-white p-5 rounded-2xl shadow-none mx-auto w-fit flex items-center justify-center select-none pointer-events-none">
                         <img 
-                          src={botStatus.qr_code} 
+                          src={botStatus.qrCode} 
                           alt="QR Code WhatsApp Expirado" 
                           className="qr-code-img filter blur-[8px] opacity-25"
                         />
@@ -1817,16 +1999,23 @@ export default function Settings() {
                         </div>
                         <p className="text-red-400 font-bold text-base">QR expirado</p>
                         <p className="text-neutral-300 text-xs mt-1 mb-4 max-w-[240px]">
-                          O código QR expirou por inatividade para garantir sua segurança.
+                          O código QR não está mais válido. Gere um novo QR para continuar a autenticação deste tenant.
                         </p>
                         <button
-                          onClick={() => handleContainerControl('restart')}
-                          disabled={controlLoading}
-                          className="flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl text-xs font-bold uppercase tracking-wider bg-red-500 hover:bg-red-600 text-white transition-all shadow-lg shadow-red-500/20 active:scale-95 cursor-pointer"
+                          onClick={handleRefreshQr}
+                          disabled={qrRefreshBusy}
+                          className={`mt-1 inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl text-xs font-black uppercase tracking-widest transition-all ${
+                            qrRefreshBusy
+                              ? 'bg-white/10 text-neutral-300 cursor-not-allowed'
+                              : 'bg-red-500 text-white hover:scale-[1.02] active:scale-95'
+                          }`}
                         >
-                          <RefreshCw className={`w-3.5 h-3.5 ${controlLoading === 'restart' ? 'animate-spin' : ''}`} />
-                          Gerar novo QR
+                          <RefreshCw className={`w-4 h-4 ${qrRefreshBusy ? 'animate-spin' : ''}`} />
+                          {qrRefreshBusy ? 'Gerando novo QR...' : 'QR expirado — gerar novo QR'}
                         </button>
+                        <p className="text-[11px] text-neutral-300 max-w-[260px] mt-3">
+                          O painel não reinicia containers legados. A renovação acontece no runtime tenant-aware autenticado.
+                        </p>
                       </div>
                     </div>
                   ) : (
@@ -1834,7 +2023,7 @@ export default function Settings() {
                     <>
                       <div className="qr-container bg-white p-[20px] rounded-2xl shadow-none mx-auto w-fit flex items-center justify-center border-0">
                         <img 
-                          src={botStatus.qr_code} 
+                          src={botStatus.qrCode} 
                           alt="QR Code WhatsApp" 
                           className="qr-code-img cursor-pointer transition-all hover:scale-[1.02]"
                           onClick={openModal}
@@ -1853,7 +2042,7 @@ export default function Settings() {
                         
                         <div className="flex items-center gap-1.5 text-xs text-neutral-400 bg-[#0A0A0A] px-3.5 py-1.5 rounded-full border border-[#262626]">
                           <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-ping" />
-                          <span>Expira em: <strong className="text-white">{Math.max(0, 60 - timeSinceLastUpdate)}s</strong></span>
+                          <span>Expira em: <strong className="text-white">{botStatus?.qrRemainingSeconds ?? Math.max(0, 60 - timeSinceLastUpdate)}s</strong></span>
                         </div>
                       </div>
                     </>
@@ -1861,88 +2050,124 @@ export default function Settings() {
                 </div>
               )}
 
-              {(!botStatus || botStatus.status === 'offline') && (
+              {botStatus?.connectionState === 'waiting_qr' && !botStatus?.qrCode && (
+                <div className="py-10 px-6 w-full max-w-[420px] mx-auto bg-[#0A0A0A] border border-[#262626] rounded-3xl text-center space-y-5">
+                  <div className="w-16 h-16 mx-auto rounded-full bg-amber-500/10 border border-amber-500/20 flex items-center justify-center">
+                    <AlertCircle className="w-8 h-8 text-amber-400" />
+                  </div>
+                  <div className="space-y-2">
+                    <p className="text-white font-bold text-lg">QR expirado no runtime</p>
+                    <p className="text-sm text-neutral-400">
+                      O bot continua em <span className="text-white font-semibold">waiting_qr</span>, mas o QR anterior já expirou da memória. Solicite um novo código para este tenant.
+                    </p>
+                  </div>
+                  <button
+                    onClick={handleRefreshQr}
+                    disabled={qrRefreshBusy}
+                    className={`inline-flex items-center justify-center gap-2 px-5 py-3 rounded-2xl text-sm font-black uppercase tracking-widest transition-all ${
+                      qrRefreshBusy
+                        ? 'bg-white/10 text-neutral-300 cursor-not-allowed'
+                        : 'bg-amber-500 text-black hover:scale-[1.02] active:scale-95'
+                    }`}
+                  >
+                    <RefreshCw className={`w-4 h-4 ${qrRefreshBusy ? 'animate-spin' : ''}`} />
+                    {qrRefreshBusy ? 'Solicitando novo QR...' : 'QR expirado — gerar novo QR'}
+                  </button>
+                  <p className="text-[11px] text-neutral-500">
+                    Nenhum `docker start` é executado aqui. A solicitação é enviada apenas ao runtime interno do bot atual.
+                  </p>
+                </div>
+              )}
+
+              {botStatus?.connectionState !== 'ready' && botStatus?.connectionState !== 'waiting_qr' && (
                 <div className="py-12 flex flex-col items-center gap-4">
-                  <RefreshCw className="w-12 h-12 text-white/10 animate-spin" />
-                  <p className="text-neutral-400">Iniciando serviço do bot...</p>
+                  <RefreshCw className={`w-12 h-12 text-white/10 ${botStatus?.connectionState === 'starting' || botStatus?.connectionState === 'recovering' ? 'animate-spin' : ''}`} />
+                  <p className="text-neutral-300 max-w-xs">{botOrientation}</p>
                 </div>
               )}
             </div>
 
             <div className="space-y-6">
-              <div className="glass-panel p-8 rounded-3xl border border-[#262626] space-y-4">
-                <h3 className="text-lg font-semibold text-white">Instruções de Conexão</h3>
-                <ul className="space-y-3 text-sm text-neutral-400">
-                  <li className="flex gap-3">
-                    <span className="flex-shrink-0 w-6 h-6 rounded-full bg-[#0A0A0A] flex items-center justify-center text-xs text-white">1</span>
-                    Abra o WhatsApp no seu celular principal.
-                  </li>
-                  <li className="flex gap-3">
-                    <span className="flex-shrink-0 w-6 h-6 rounded-full bg-[#0A0A0A] flex items-center justify-center text-xs text-white">2</span>
-                    Toque em **Menu** ou **Configurações** e selecione **Aparelhos Conectados**.
-                  </li>
-                  <li className="flex gap-3">
-                    <span className="flex-shrink-0 w-6 h-6 rounded-full bg-[#0A0A0A] flex items-center justify-center text-xs text-white">3</span>
-                    Aponte a câmera do seu celular para este painel para escanear o QR Code.
-                  </li>
-                </ul>
-              </div>
+              {isBotNotRegistered ? (
+                <div className="glass-panel p-8 rounded-3xl border border-[#262626] space-y-4">
+                  <h3 className="text-lg font-semibold text-white">Ativação operacional pendente</h3>
+                  <div className="rounded-2xl border border-sky-500/20 bg-sky-500/10 p-5 space-y-3">
+                    <p className="text-sky-200 font-semibold">Bot ainda não ativado</p>
+                    <p className="text-sm text-neutral-300">
+                      Sua empresa foi aprovada e o acesso ao painel já está disponível. A ativação do WhatsApp será feita manualmente pelo time Nexus na próxima etapa operacional.
+                    </p>
+                    <p className="text-xs text-neutral-400">
+                      Nesta fase o painel não gera QR, não cria bot, não inicia container e não tenta usar runtime legado automaticamente.
+                    </p>
+                  </div>
+                </div>
+              ) : (
+                <div className="glass-panel p-8 rounded-3xl border border-[#262626] space-y-4">
+                  <h3 className="text-lg font-semibold text-white">Instruções de Conexão</h3>
+                  <ul className="space-y-3 text-sm text-neutral-400">
+                    <li className="flex gap-3">
+                      <span className="flex-shrink-0 w-6 h-6 rounded-full bg-[#0A0A0A] flex items-center justify-center text-xs text-white">1</span>
+                      Abra o WhatsApp no seu celular principal.
+                    </li>
+                    <li className="flex gap-3">
+                      <span className="flex-shrink-0 w-6 h-6 rounded-full bg-[#0A0A0A] flex items-center justify-center text-xs text-white">2</span>
+                      Toque em **Menu** ou **Configurações** e selecione **Aparelhos Conectados**.
+                    </li>
+                    <li className="flex gap-3">
+                      <span className="flex-shrink-0 w-6 h-6 rounded-full bg-[#0A0A0A] flex items-center justify-center text-xs text-white">3</span>
+                      Aponte a câmera do seu celular para este painel para escanear o QR Code.
+                    </li>
+                  </ul>
+                </div>
+              )}
 
-              {/* CONTROLE DO CONTAINER */}
+              {/* DIAGNÓSTICO DO RUNTIME */}
               <div className="glass-panel p-8 rounded-3xl border border-[#262626] space-y-6">
                 <div className="space-y-2">
-                  <h3 className="text-lg font-semibold text-white">Gerenciamento do Serviço</h3>
-                  <p className="text-xs text-neutral-400 uppercase font-bold tracking-widest flex items-center gap-2">
-                    Status do Container:
-                    <span className={containerStatus?.running ? "text-emerald-400" : "text-red-400"}>
-                      {containerStatus?.status === 'running' ? 'Executando' :
-                        containerStatus?.status === 'exited' ? 'Parado' :
-                          containerStatus?.status === 'not_found' ? 'Não Encontrado' : (containerStatus?.status || 'Carregando...')}
-                    </span>
+                  <h3 className="text-lg font-semibold text-white">Diagnóstico do Runtime</h3>
+                  <p className="text-sm text-neutral-400">
+                    Esta área acompanha o Bot Registry tenant-aware. Nenhuma ação de `docker start` é disparada pelo painel.
                   </p>
                 </div>
 
-                <div className="grid grid-cols-3 gap-3">
-                  <button
-                    onClick={() => handleContainerControl('start')}
-                    disabled={containerStatus?.running || controlLoading}
-                    className={`flex flex-col items-center justify-center py-4 rounded-2xl border transition-all gap-2 ${containerStatus?.running ? 'bg-[#0A0A0A] border-[#262626] opacity-50 cursor-not-allowed' : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400 hover:bg-emerald-500/20'
-                      }`}
-                  >
-                    <Zap className={`w-5 h-5 ${controlLoading === 'start' ? 'animate-bounce' : ''}`} />
-                    <span className="text-[10px] font-bold uppercase">Ligar</span>
-                  </button>
-
-                  <button
-                    onClick={() => handleContainerControl('stop')}
-                    disabled={!containerStatus?.running || controlLoading}
-                    className={`flex flex-col items-center justify-center py-4 rounded-2xl border transition-all gap-2 ${!containerStatus?.running ? 'bg-[#0A0A0A] border-[#262626] opacity-50 cursor-not-allowed' : 'bg-red-500/10 border-red-500/30 text-red-400 hover:bg-red-500/20'
-                      }`}
-                  >
-                    <AlertCircle className={`w-5 h-5 ${controlLoading === 'stop' ? 'animate-pulse' : ''}`} />
-                    <span className="text-[10px] font-bold uppercase">Desligar</span>
-                  </button>
-
-                  <button
-                    onClick={() => handleContainerControl('restart')}
-                    disabled={!containerStatus?.running || controlLoading}
-                    className={`flex flex-col items-center justify-center py-4 rounded-2xl border transition-all gap-2 ${!containerStatus?.running ? 'bg-[#0A0A0A] border-[#262626] opacity-50 cursor-not-allowed' : 'bg-amber-500/10 border-amber-500/30 text-amber-400 hover:bg-amber-500/20'
-                      }`}
-                  >
-                    <RefreshCw className={`w-5 h-5 ${controlLoading === 'restart' ? 'animate-spin' : ''}`} />
-                    <span className="text-[10px] font-bold uppercase">Reiniciar</span>
-                  </button>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <div className="bg-[#0A0A0A] border border-[#262626] rounded-2xl p-4">
+                    <p className="text-[10px] font-black uppercase tracking-widest text-neutral-500">Tenant atual</p>
+                    <p className="text-sm text-white mt-2">{currentUser?.company_id || 'n/d'}</p>
+                  </div>
+                  <div className="bg-[#0A0A0A] border border-[#262626] rounded-2xl p-4">
+                    <p className="text-[10px] font-black uppercase tracking-widest text-neutral-500">Bot Instance</p>
+                    <p className="text-sm text-white mt-2">{botStatus?.botInstanceId || 'ativação pendente'}</p>
+                  </div>
+                  <div className="bg-[#0A0A0A] border border-[#262626] rounded-2xl p-4">
+                    <p className="text-[10px] font-black uppercase tracking-widest text-neutral-500">Connection State</p>
+                    <p className="text-sm text-white mt-2">{isBotNotRegistered ? 'not_registered' : (botStatus?.connectionState || 'desconhecido')}</p>
+                  </div>
+                  <div className="bg-[#0A0A0A] border border-[#262626] rounded-2xl p-4">
+                    <p className="text-[10px] font-black uppercase tracking-widest text-neutral-500">Readiness</p>
+                    <p className="text-sm text-white mt-2">{isBotNotRegistered ? 'not_configured' : (botStatus?.readiness || 'unavailable')}</p>
+                  </div>
+                  <div className="bg-[#0A0A0A] border border-[#262626] rounded-2xl p-4">
+                    <p className="text-[10px] font-black uppercase tracking-widest text-neutral-500">Último heartbeat</p>
+                    <p className="text-sm text-white mt-2">{formatTimestamp(botStatus?.lastHeartbeatAt)}</p>
+                  </div>
+                  <div className="bg-[#0A0A0A] border border-[#262626] rounded-2xl p-4">
+                    <p className="text-[10px] font-black uppercase tracking-widest text-neutral-500">QR disponível</p>
+                    <p className="text-sm text-white mt-2">{botStatus?.qrAvailable ? 'sim' : 'não'}</p>
+                  </div>
                 </div>
 
                 <p className="text-[10px] text-neutral-400 leading-relaxed">
-                  ⚠️ **Atenção:** Desligar o container interrompe todos os fluxos de IA e atendimento automático imediatamente. Use com cautela.
+                  {isBotNotRegistered
+                    ? 'Ausência de bot registrado não é falha de runtime. Isso apenas indica que a empresa ainda aguarda ativação operacional manual. O painel não tenta iniciar `legacy_bot_container`.'
+                    : 'Se o estado estiver `waiting_qr` sem QR disponível, use a ação de gerar novo QR. Se estiver `auth_failure` ou `disconnected`, revise a sessão do WhatsApp e o registry do tenant. O painel não tenta iniciar `legacy_bot_container`.'}
                 </p>
               </div>
             </div>
           </div>
 
           {/* MODAL FULLSCREEN QR AMPLIAÇÃO */}
-          {isModalOpen && botStatus?.qr_code && (
+          {isModalOpen && botStatus?.qrCode && (
             <div 
               className="fixed inset-0 z-[200] flex flex-col items-center justify-center bg-black/85 backdrop-blur-md transition-all duration-300 animate-in fade-in"
               onClick={closeModal}
@@ -1964,7 +2189,7 @@ export default function Settings() {
 
                 <div className="bg-white p-[20px] rounded-3xl shadow-2xl flex items-center justify-center border-0 select-none">
                   <img 
-                    src={botStatus.qr_code} 
+                    src={botStatus.qrCode} 
                     alt="QR Code WhatsApp Ampliado" 
                     className="w-[300px] h-[300px] sm:w-[400px] sm:h-[400px] md:w-[500px] md:h-[500px] max-w-[90vw] max-h-[90vw] aspect-square object-contain bg-white"
                     style={{ imageRendering: 'crisp-edges', MozImageRendering: 'crisp-edges', WebkitImageRendering: 'pixelated' }}

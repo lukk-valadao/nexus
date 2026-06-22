@@ -89,6 +89,72 @@ const recoveryManager = new RecoveryManager({
 
 const qrManager = new QRManager({ ttlSeconds: 60 });
 
+function buildQrPayload() {
+  return {
+    available: true,
+    qrCode: qrManager.getCurrentQR(),
+    expiresAt: qrManager.getExpiresAt()?.toISOString() || null,
+    remainingSeconds: qrManager.getRemainingSeconds(),
+  };
+}
+
+async function requestQrRefresh({ timeoutMs = 10000, pollMs = 250 } = {}) {
+  if (connectionStateManager.getState() !== connectionStates.WAITING_QR) {
+    const error = new Error('qr_refresh_not_allowed_for_current_state');
+    error.statusCode = 409;
+    throw error;
+  }
+
+  if (!client?.pupPage) {
+    const error = new Error('client_page_not_ready');
+    error.statusCode = 503;
+    throw error;
+  }
+
+  const currentQr = qrManager.getCurrentQR();
+  if (currentQr) {
+    return {
+      requested: false,
+      ...buildQrPayload(),
+    };
+  }
+
+  const refreshTriggered = await client.pupPage.evaluate(() => {
+    try {
+      const cmd = window.Store?.Cmd || window.AuthStore?.Cmd || window.require?.('WAWebCmd')?.Cmd;
+      if (!cmd?.refreshQR) {
+        return false;
+      }
+      cmd.refreshQR();
+      return true;
+    } catch (error) {
+      return false;
+    }
+  });
+
+  const startedAt = Date.now();
+  while (Date.now() - startedAt < timeoutMs) {
+    const qrCode = qrManager.getCurrentQR();
+    if (qrCode) {
+      return {
+        requested: refreshTriggered,
+        ...buildQrPayload(),
+      };
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, pollMs));
+  }
+
+  return {
+    requested: refreshTriggered,
+    available: false,
+    pending: true,
+    reason: refreshTriggered
+      ? 'qr_refresh_requested_waiting_event'
+      : 'qr_refresh_command_unavailable_waiting_automatic_event',
+  };
+}
+
 function buildRuntimeStatusPayload(overrides = {}) {
   return {
     companyId: runtimeConfig.companyId,
@@ -268,18 +334,36 @@ const internalServer = http.createServer((req, res) => {
     const qrCode = qrManager.getCurrentQR();
     if (qrCode) {
       res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({
-        available: true,
-        qrCode,
-        expiresAt: qrManager.getExpiresAt().toISOString(),
-        remainingSeconds: qrManager.getRemainingSeconds(),
-      }));
+      res.end(JSON.stringify(buildQrPayload()));
     } else {
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({
         available: false,
       }));
     }
+    return;
+  }
+
+  if (req.method === 'POST' && req.url === '/internal/bot/qr/refresh') {
+    const apiKey = req.headers['x-internal-api-key'] || req.headers['x-api-key'];
+    const expectedApiKey = runtimeConfig.internalApiKey;
+    if (!apiKey || apiKey !== expectedApiKey) {
+      res.writeHead(401, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'Unauthorized' }));
+      return;
+    }
+
+    requestQrRefresh()
+      .then((payload) => {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(payload));
+      })
+      .catch((error) => {
+        res.writeHead(error.statusCode || 500, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({
+          error: error.message || 'failed_to_refresh_qr',
+        }));
+      });
     return;
   }
 

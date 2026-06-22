@@ -2888,64 +2888,205 @@ app.delete('/api/vouchers/:key', async (req, res) => {
 });
 
 // === ROUTES FOR BOT STATUS ===
+async function resolveRegistryBackedBotStatus(req) {
+    const requestedCompanyId = req.query.companyId || req.tenant?.companyId || req.headers['x-company-id'] || req.headers['x-tenant-id'] || null;
+    const requestedBotInstanceId = req.query.botInstanceId || req.headers['x-bot-instance-id'] || null;
+    const allowGlobalFallback = req.user?.role === 'superadmin';
+
+    const lifecycleStatus = await botLifecycleService.getStatus(
+        requestedCompanyId,
+        requestedBotInstanceId,
+        { allowGlobalFallback }
+    );
+
+    if (!lifecycleStatus.registered) {
+        return {
+            id: null,
+            companyId: requestedCompanyId,
+            botInstanceId: requestedBotInstanceId,
+            status: 'not_registered',
+            connected: false,
+            connectionState: 'not_registered',
+            qrRequired: false,
+            health: 'unknown',
+            readiness: 'not_configured',
+            operationalStatus: 'not_configured',
+            message: 'Bot ainda não ativado',
+            since: null,
+            lastSeen: null,
+            lastHeartbeatAt: null,
+            lastUpdate: null,
+            runtime: 'registry',
+            sessionPath: null,
+            internalPort: null,
+            internalHost: null,
+            qrCode: null,
+            qrAvailable: false,
+            registered: false,
+            running: false,
+            containerStatus: 'not_registered',
+            containerName: null,
+            stale: false,
+            enabled: false,
+            availableInstances: [],
+        };
+    }
+
+    const availableInstances = await botDiscoveryService.listInstances(
+        lifecycleStatus.companyId
+            ? { companyId: lifecycleStatus.companyId, enabledOnly: false }
+            : { enabledOnly: false }
+    );
+
+    const result = await pool.query(
+        `SELECT *
+           FROM bot_status
+          WHERE company_id = $1
+            AND bot_instance_id = $2
+          ORDER BY last_update DESC
+          LIMIT 1`,
+        [lifecycleStatus.companyId, lifecycleStatus.botInstanceId]
+    );
+
+    const row = normalizeBotStatusRow(result.rows[0]);
+    if (!row) {
+        return {
+            ...lifecycleStatus,
+            qrCode: null,
+            qrAvailable: false,
+            availableInstances,
+        };
+    }
+
+    const merged = {
+        ...row,
+        companyId: lifecycleStatus.companyId,
+        botInstanceId: lifecycleStatus.botInstanceId,
+        connectionState: lifecycleStatus.connectionState || row.connectionState,
+        readiness: lifecycleStatus.readiness || row.readiness,
+        health: lifecycleStatus.health || row.health,
+        lastHeartbeatAt: lifecycleStatus.lastHeartbeatAt || row.lastHeartbeatAt,
+        internalHost: lifecycleStatus.internalHost || row.internalHost,
+        internalPort: lifecycleStatus.internalPort || row.internalPort,
+        connected: lifecycleStatus.connectionState === 'ready',
+        registered: true,
+        running: lifecycleStatus.running,
+        containerStatus: lifecycleStatus.status,
+        containerName: lifecycleStatus.containerName,
+        stale: lifecycleStatus.stale,
+        enabled: lifecycleStatus.enabled,
+        availableInstances,
+    };
+
+    if (merged.connectionState === 'waiting_qr' && merged.internalHost && merged.internalPort) {
+        try {
+            const internalUrl = `http://${merged.internalHost}:${merged.internalPort}/internal/bot/qr`;
+            const qrResponse = await fetch(internalUrl, {
+                headers: {
+                    'x-internal-api-key': process.env.INTERNAL_API_KEY || process.env.ADMIN_API_KEY || ''
+                },
+                signal: AbortSignal.timeout(2000),
+            });
+
+            if (!qrResponse.ok) {
+                throw new Error(`internal_qr_status_${qrResponse.status}`);
+            }
+
+            const qrPayload = await qrResponse.json();
+            if (qrPayload?.available) {
+                merged.qrCode = qrPayload.qrCode || null;
+                merged.qrAvailable = true;
+                merged.qrExpiresAt = qrPayload.expiresAt || null;
+                merged.qrRemainingSeconds = qrPayload.remainingSeconds ?? 0;
+            } else {
+                merged.qrCode = null;
+                merged.qrAvailable = false;
+            }
+        } catch (err) {
+            console.error('[API BOT STATUS] Failed to query dynamic QR from bot:', err.message);
+            merged.qrCode = null;
+            merged.qrAvailable = false;
+        }
+    } else {
+        merged.qrAvailable = Boolean(merged.qrCode);
+    }
+
+    return merged;
+}
+
 app.get('/api/bot/status', async (req, res) => {
     try {
-        const companyId = req.query.companyId || req.tenant?.companyId || req.headers['x-company-id'] || req.headers['x-tenant-id'] || null;
-        const botInstanceId = req.query.botInstanceId || req.headers['x-bot-instance-id'] || null;
-        let result;
-
-        if (companyId && botInstanceId) {
-            result = await pool.query(
-                `SELECT *
-                   FROM bot_status
-                  WHERE company_id = $1
-                    AND bot_instance_id = $2
-                  ORDER BY last_update DESC
-                  LIMIT 1`,
-                [companyId, botInstanceId]
-            );
-        } else {
-            result = await pool.query('SELECT * FROM bot_status WHERE id = 1');
-        }
-
-        if (result.rows.length > 0) {
-            const row = normalizeBotStatusRow(result.rows[0]);
-            if (row && row.connectionState === 'waiting_qr' && row.internalHost && row.internalPort) {
-                try {
-                    const axios = require('axios');
-                    const internalUrl = `http://${row.internalHost}:${row.internalPort}/internal/bot/qr`;
-                    const qrResponse = await axios.get(internalUrl, {
-                        headers: {
-                            'x-internal-api-key': process.env.INTERNAL_API_KEY || process.env.ADMIN_API_KEY || ''
-                        },
-                        timeout: 2000
-                    });
-                    if (qrResponse.data?.available) {
-                        row.qrCode = qrResponse.data.qrCode || null;
-                        row.qrAvailable = true;
-                        row.qrExpiresAt = qrResponse.data.expiresAt || null;
-                        row.qrRemainingSeconds = qrResponse.data.remainingSeconds ?? 0;
-                    } else {
-                        row.qrCode = null;
-                        row.qrAvailable = false;
-                    }
-                } catch (err) {
-                    console.error('[API BOT STATUS] Failed to query dynamic QR from bot:', err.message);
-                    row.qrCode = null;
-                    row.qrAvailable = false;
-                }
-            } else {
-                if (row) {
-                    row.qrAvailable = false;
-                }
-            }
-            res.json(row);
-        } else {
-            res.status(404).json({ error: 'Bot status not found' });
-        }
+        const status = await resolveRegistryBackedBotStatus(req);
+        res.json(status);
     } catch (err) {
         console.error(err);
         res.status(500).json({ error: 'Failed to fetch bot status' });
+    }
+});
+
+app.post('/api/bot/qr/refresh', async (req, res) => {
+    const requestedCompanyId = req.user?.role === 'superadmin'
+        ? (req.body?.companyId || req.query.companyId || req.tenant?.companyId || req.user?.company_id || null)
+        : (req.tenant?.companyId || req.user?.company_id || null);
+    const requestedBotInstanceId = req.body?.botInstanceId || req.query.botInstanceId || req.headers['x-bot-instance-id'] || null;
+    const allowGlobalFallback = req.user?.role === 'superadmin';
+
+    if (!requestedCompanyId && !allowGlobalFallback) {
+        return res.status(409).json({ error: 'Tenant context is required to refresh QR.' });
+    }
+
+    try {
+        const lifecycleStatus = await botLifecycleService.getStatus(
+            requestedCompanyId,
+            requestedBotInstanceId,
+            { allowGlobalFallback }
+        );
+
+        if (!lifecycleStatus.registered) {
+            return res.status(404).json({ error: 'Bot tenant-aware não registrado para este tenant.' });
+        }
+
+        if (lifecycleStatus.connectionState !== 'waiting_qr') {
+            return res.status(409).json({
+                error: 'QR só pode ser renovado quando o bot estiver em waiting_qr.',
+                connectionState: lifecycleStatus.connectionState,
+            });
+        }
+
+        if (!lifecycleStatus.internalHost || !lifecycleStatus.internalPort) {
+            return res.status(503).json({ error: 'Runtime interno do bot indisponível para renovação de QR.' });
+        }
+
+        const internalApiKey = process.env.INTERNAL_API_KEY || process.env.ADMIN_API_KEY || '';
+        if (!internalApiKey) {
+            return res.status(500).json({ error: 'Internal API key is not configured.' });
+        }
+
+        const internalUrl = `http://${lifecycleStatus.internalHost}:${lifecycleStatus.internalPort}/internal/bot/qr/refresh`;
+        const qrResponse = await fetch(internalUrl, {
+            method: 'POST',
+            headers: {
+                'x-internal-api-key': internalApiKey,
+            },
+            signal: AbortSignal.timeout(12000),
+        });
+
+        const qrPayload = await qrResponse.json().catch(() => ({}));
+        if (!qrResponse.ok) {
+            return res.status(qrResponse.status || 502).json({
+                error: qrPayload?.error || 'Falha ao renovar QR no runtime do bot.',
+            });
+        }
+
+        return res.json({
+            ...qrPayload,
+            companyId: lifecycleStatus.companyId,
+            botInstanceId: lifecycleStatus.botInstanceId,
+            connectionState: lifecycleStatus.connectionState,
+        });
+    } catch (err) {
+        console.error('[API BOT QR] Failed to refresh QR:', err.message);
+        return res.status(500).json({ error: 'Failed to refresh QR' });
     }
 });
 
@@ -2955,7 +3096,8 @@ app.get('/api/bot/container-status', async (req, res) => {
         const companyId = req.query.companyId || req.tenant?.companyId || req.headers['x-company-id'] || req.headers['x-tenant-id'] || null;
         const botInstanceId = req.query.botInstanceId || req.headers['x-bot-instance-id'] || null;
 
-        const status = await botLifecycleService.getStatus(companyId, botInstanceId);
+        const allowGlobalFallback = req.user?.role === 'superadmin';
+        const status = await botLifecycleService.getStatus(companyId, botInstanceId, { allowGlobalFallback });
         res.json(status);
     } catch (err) {
         if (err.code === 'BOT_INSTANCE_NOT_FOUND' || err.code === 'CONTAINER_NOT_FOUND') {
