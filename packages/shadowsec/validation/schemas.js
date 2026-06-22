@@ -8,6 +8,11 @@ const { z } = require('../core/dependencies').loadDependency('zod');
 const dateOnlySchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Expected YYYY-MM-DD');
 const safeString = (max = 255) => z.string().trim().min(1).max(max);
 const optionalSafeString = (max = 255) => z.string().trim().max(max).optional();
+const optionalTrimmedString = (max = 255) => z.preprocess((value) => {
+  if (typeof value !== 'string') return value;
+  const trimmed = value.trim();
+  return trimmed === '' ? undefined : trimmed;
+}, z.string().max(max).optional());
 const idStringSchema = z.string().trim().min(1).max(100).regex(/^[a-zA-Z0-9@._:+-]+$/);
 const dbIdentifierSchema = z.string().regex(/^[a-z0-9_]{1,64}$/, 'Invalid database identifier');
 const jsonValueSchema = z.any();
@@ -49,6 +54,20 @@ const companyRegistrationRequestSchema = z.object({
   whatsappNumber: optionalSafeString(40),
   requestedPlan: optionalSafeString(80),
   notes: optionalSafeString(4000),
+});
+
+const registrationApprovalSchema = z.object({
+  temporaryPassword: z.preprocess((value) => {
+    if (typeof value !== 'string') return value;
+    const trimmed = value.trim();
+    return trimmed === '' ? undefined : trimmed;
+  }, z.string().optional()),
+  reviewNotes: optionalTrimmedString(4000),
+});
+
+const registrationRejectionSchema = z.object({
+  reason: optionalTrimmedString(4000),
+  reviewNotes: optionalTrimmedString(4000),
 });
 
 const tokenRefreshSchema = z.object({
@@ -249,6 +268,10 @@ const idParamSchema = z.object({
   id: z.coerce.number().positive('ID must be positive'),
 });
 
+const uuidParamSchema = z.object({
+  id: z.string().uuid('Expected UUID'),
+});
+
 const whatsappParamSchema = z.object({
   whatsapp: z.string().regex(/^\d{10,15}$/),
 });
@@ -262,6 +285,8 @@ module.exports = {
   // Mutation schemas
   authLoginSchema,
   companyRegistrationRequestSchema,
+  registrationApprovalSchema,
+  registrationRejectionSchema,
   tokenRefreshSchema,
   internalNotifySchema,
   appointmentStatusSchema,
@@ -293,5 +318,6 @@ module.exports = {
 
   // Param schemas
   idParamSchema,
+  uuidParamSchema,
   whatsappParamSchema,
 };

@@ -90,3 +90,7 @@ export const getCurrentUser = () => {
 };
 
 export const getAuthToken = () => storage.getItem('whatabotz_token');
+
+export const isAdminLike = (user = getCurrentUser()) => (
+  user?.role === 'admin' || user?.role === 'superadmin'
+);

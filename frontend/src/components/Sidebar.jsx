@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { NavLink } from 'react-router-dom';
-import { LayoutDashboard, Users, MessageSquareText, Settings, Database, Calendar, DollarSign, Image, LogOut, User, Lock } from 'lucide-react';
-import { API_URL, fetchWithAuth, logout, getCurrentUser } from '../api';
+import { LayoutDashboard, Users, MessageSquareText, Settings, Database, Calendar, DollarSign, Image, LogOut, User, Lock, ClipboardList } from 'lucide-react';
+import { API_URL, fetchWithAuth, logout, getCurrentUser, isAdminLike } from '../api';
 
 import { clsx } from 'clsx';
 import { twMerge } from 'tailwind-merge';
@@ -12,6 +12,7 @@ function cx(...inputs) {
 
 export function Sidebar() {
   const [logo, setLogo] = useState("/logo-full.png");
+  const currentUser = getCurrentUser();
 
   useEffect(() => {
     fetchWithAuth(`${API_URL}/api/settings`)
@@ -36,6 +37,7 @@ export function Sidebar() {
     { to: '/app/leads', icon: Users, label: 'Mensagens' },
 
     { to: '/app/flows', icon: MessageSquareText, label: 'Fluxos & Respostas' },
+    ...(isAdminLike(currentUser) ? [{ to: '/app/admin/registration-requests', icon: ClipboardList, label: 'Solicitações' }] : []),
     { to: '/app/database', icon: Database, label: 'Banco de Dados', locked: true },
     { to: '/app/gallery', icon: Image, label: 'Galeria de Cortes' },
     { to: '/app/settings', icon: Settings, label: 'Configurações' },

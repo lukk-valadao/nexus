@@ -15,6 +15,7 @@ import ShadowSec from './pages/ShadowSec';
 import SoundNotification from './components/SoundNotification';
 import LandingPage from './pages/LandingPage';
 import Signup from './pages/Signup';
+import RegistrationRequests from './pages/RegistrationRequests';
 import { DASHBOARD_HOME, getCurrentUser } from './api';
 
 function ShadowSecGuard({ unlocked, onRequireAccess, children }) {
@@ -176,6 +177,7 @@ export default function App() {
         <Route path="products" element={<Navigate to="/app/settings" replace />} />
         <Route path="database" element={<Database />} />
         <Route path="gallery" element={<Gallery />} />
+        <Route path="admin/registration-requests" element={<RegistrationRequests />} />
         <Route path="shadowsec" element={<AppShadowSecRoute />} />
         <Route path="*" element={<Navigate to={DASHBOARD_HOME} replace />} />
       </Route>
@@ -194,6 +196,7 @@ export default function App() {
       <Route path="/products" element={<LegacyAppRedirect to="/app/settings" />} />
       <Route path="/database" element={<LegacyAppRedirect to="/app/database" />} />
       <Route path="/gallery" element={<LegacyAppRedirect to="/app/gallery" />} />
+      <Route path="/registration-requests" element={<LegacyAppRedirect to="/app/admin/registration-requests" />} />
       <Route path="/shadowsec" element={<LegacyAppRedirect to="/app/shadowsec" />} />
       <Route path="*" element={<Navigate to={user ? DASHBOARD_HOME : '/'} replace />} />
     </Routes>

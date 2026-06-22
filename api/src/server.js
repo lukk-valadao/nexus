@@ -25,6 +25,8 @@ const {
 const {
     authLoginSchema,
     companyRegistrationRequestSchema,
+    registrationApprovalSchema,
+    registrationRejectionSchema,
     internalNotifySchema,
     appointmentStatusSchema,
     appointmentRescheduleSchema,
@@ -48,6 +50,7 @@ const {
     dbRowBodySchema,
     intelligenceAnalyzeSchema,
     idParamSchema,
+    uuidParamSchema,
 } = require('./schemas/validations');
 
 const {
@@ -67,6 +70,12 @@ const { buildSettingsService, logSettingsFallback } = require('./services/settin
 const { enqueueDailyReportEmailJob } = require('./jobs/dailyReportJobs');
 const { enqueueDocumentExportJob } = require('./jobs/documentExportJobs');
 const { getDailyReportEmailQueue, getDocumentExportQueue } = require('./jobs/queueRegistry');
+const {
+    assertAdminRole,
+    listRegistrationRequests,
+    approveRegistrationRequest,
+    rejectRegistrationRequest,
+} = require('./services/registrationRequestAdminService');
 const metricsService = require('./services/metricsService');
 const financeStatsService = require('./services/financeStatsService');
 
@@ -1305,6 +1314,92 @@ app.get('/api/auth/me', (req, res) => {
     // Retorna os dados do usuário extraídos do token pelo middleware
     res.json({ ...req.user, tenant: req.tenant });
 });
+
+function ensureAdminAccess(req, res) {
+    try {
+        assertAdminRole(req.user);
+        return true;
+    } catch (error) {
+        return res.status(error.statusCode || 403).json({
+            error: error.message,
+            code: error.code || 'ADMIN_REQUIRED',
+        });
+    }
+}
+
+app.get('/api/admin/registration-requests', async (req, res) => {
+    if (!ensureAdminAccess(req, res)) return;
+
+    try {
+        const requests = await listRegistrationRequests(pool);
+        return res.json({ requests });
+    } catch (err) {
+        console.error('[ADMIN REGISTRATION REQUESTS] Failed to list requests:', err.message);
+        return res.status(500).json({ error: 'Erro interno ao listar solicitações.' });
+    }
+});
+
+app.post(
+    '/api/admin/registration-requests/:id/approve',
+    validateParams(uuidParamSchema),
+    validateBody(registrationApprovalSchema),
+    async (req, res) => {
+        if (!ensureAdminAccess(req, res)) return;
+
+        try {
+            const result = await approveRegistrationRequest(pool, req.params.id, req.user, req.body);
+            return res.json({
+                success: true,
+                request: result.request,
+                company: result.company,
+                user: result.user,
+                temporaryPassword: result.temporaryPassword,
+                generatedPassword: result.generatedPassword,
+            });
+        } catch (err) {
+            if (err.statusCode) {
+                return res.status(err.statusCode).json({
+                    error: err.message,
+                    code: err.code,
+                    request: err.request || null,
+                    company: err.company || null,
+                    existingUser: err.existingUser || null,
+                });
+            }
+
+            console.error('[ADMIN REGISTRATION REQUESTS] Failed to approve request:', err.message);
+            return res.status(500).json({ error: 'Erro interno ao aprovar solicitação.' });
+        }
+    }
+);
+
+app.post(
+    '/api/admin/registration-requests/:id/reject',
+    validateParams(uuidParamSchema),
+    validateBody(registrationRejectionSchema),
+    async (req, res) => {
+        if (!ensureAdminAccess(req, res)) return;
+
+        try {
+            const result = await rejectRegistrationRequest(pool, req.params.id, req.user, req.body);
+            return res.json({
+                success: true,
+                request: result.request,
+            });
+        } catch (err) {
+            if (err.statusCode) {
+                return res.status(err.statusCode).json({
+                    error: err.message,
+                    code: err.code,
+                    request: err.request || null,
+                });
+            }
+
+            console.error('[ADMIN REGISTRATION REQUESTS] Failed to reject request:', err.message);
+            return res.status(500).json({ error: 'Erro interno ao rejeitar solicitação.' });
+        }
+    }
+);
 
 // === ROTAS DE EVENTOS EM TEMPO REAL (SSE) ===
 // Endpoint para o Frontend ouvir eventos
