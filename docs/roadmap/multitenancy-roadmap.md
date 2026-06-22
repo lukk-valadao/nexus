@@ -183,13 +183,13 @@ Estado implementado:
 * Readiness derivada dinamicamente do estado de conexão.
 * Endpoint de diagnóstico interno `/internal/bot/state` disponível por container de bot.
 
-Próxima etapa recomendada — Fase 8.4.2 — Auto Recovery
+Atualização pós-Fase 8.4.2 — Auto Recovery
 
-Objetivos:
-* Adicionar `RecoveryManager` dedicado para orquestrar reconexões.
-* Implementar reconexão resiliente usando Exponential Backoff com persistência de tentativas.
-* Detecção de corrupção de sessão (`session_corrupted = true`) sem destruição automática prematura de LocalAuth.
-* Estado forçado de reautenticação (`waiting_qr`) caso falhe consecutivamente, para forçar novo emparelhamento.
+Estado implementado:
+* `RecoveryManager` orquestrando reconexões automáticas.
+* Exponential Backoff de reconexões (`5s`, `15s`, `30s`, `60s`, `120s`, `300s`).
+* Campos de auto-recuperação (`recovery_attempts`, `last_recovery_at`, `session_corrupted`) persistidos na tabela `bot_status`.
+* Estado de reautenticação forçada (`waiting_qr`) após `N` falhas consecutivas de reconexão.
 
 Minha decisão técnica principal
 

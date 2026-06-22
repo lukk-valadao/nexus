@@ -394,6 +394,9 @@ class DatabaseService {
         const readiness = deriveReadinessFromConnectionState(connectionState);
         const stateChangedAt = options.stateChangedAt ? new Date(options.stateChangedAt) : new Date();
         const lastHeartbeatAt = options.lastHeartbeatAt ? new Date(options.lastHeartbeatAt) : new Date();
+        const recoveryAttempts = Number.isInteger(options.recoveryAttempts) ? options.recoveryAttempts : 0;
+        const lastRecoveryAt = options.lastRecoveryAt ? new Date(options.lastRecoveryAt) : null;
+        const sessionCorrupted = options.sessionCorrupted === true;
 
         const values = [
             companyId,
@@ -410,6 +413,9 @@ class DatabaseService {
             connectionState,
             stateChangedAt,
             lastHeartbeatAt,
+            recoveryAttempts,
+            lastRecoveryAt,
+            sessionCorrupted,
         ];
 
         const query = `
@@ -429,9 +435,12 @@ class DatabaseService {
                 state_changed_at,
                 last_seen,
                 last_heartbeat_at,
-                last_update
+                last_update,
+                recovery_attempts,
+                last_recovery_at,
+                session_corrupted
             )
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, CURRENT_TIMESTAMP, $14, CURRENT_TIMESTAMP)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, CURRENT_TIMESTAMP, $14, CURRENT_TIMESTAMP, $15, $16, $17)
             ON CONFLICT (company_id, bot_instance_id) DO UPDATE SET
                 status = EXCLUDED.status,
                 qr_code = EXCLUDED.qr_code,
@@ -446,7 +455,10 @@ class DatabaseService {
                 state_changed_at = EXCLUDED.state_changed_at,
                 last_seen = CURRENT_TIMESTAMP,
                 last_heartbeat_at = EXCLUDED.last_heartbeat_at,
-                last_update = CURRENT_TIMESTAMP
+                last_update = CURRENT_TIMESTAMP,
+                recovery_attempts = EXCLUDED.recovery_attempts,
+                last_recovery_at = EXCLUDED.last_recovery_at,
+                session_corrupted = EXCLUDED.session_corrupted
         `;
 
         try {

@@ -21,6 +21,7 @@ const {
   deriveHealthFromConnectionState,
   isReadyConnectionState,
 } = require('./src/runtime/ConnectionStateManager');
+const RecoveryManager = require('./src/runtime/RecoveryManager');
 
 // IRON SHELL: Verifica a validade e amarração do Hardware ANTES de seguir
 // verifyLicense();
@@ -74,10 +75,16 @@ let botRuntime;
 let botReady = false;
 let qrImageBase64Cache = null;
 let heartbeatIntervalId = null;
-let recoveryTimeoutId = null;
 let lastHeartbeatAt = null;
 const internalPort = runtimeConfig.internalPort;
 const connectionStateManager = new ConnectionStateManager(connectionStates.STARTING);
+
+const recoveryManager = new RecoveryManager({
+  client,
+  connectionStateManager,
+  persistConnectionStatus: (overrides) => persistConnectionStatus(overrides),
+  maxAttempts: 3,
+});
 
 function buildRuntimeStatusPayload(overrides = {}) {
   return {
@@ -113,6 +120,10 @@ async function persistConnectionStatus(overrides = {}) {
   const snapshot = getConnectionStateSnapshot(overrides);
   const heartbeatAt = overrides.lastHeartbeatAt || new Date();
 
+  const recAttempts = overrides.recoveryAttempts !== undefined ? overrides.recoveryAttempts : (recoveryManager ? recoveryManager.getAttempts() : 0);
+  const recLast = overrides.lastRecoveryAt !== undefined ? overrides.lastRecoveryAt : (recoveryManager ? recoveryManager.getLastRecoveryAt() : null);
+  const recCorrupted = overrides.sessionCorrupted !== undefined ? overrides.sessionCorrupted : (recoveryManager ? recoveryManager.isSessionCorrupted() : false);
+
   await db.updateBotStatus(snapshot.status, snapshot.qrCode ?? qrImageBase64Cache, {
     ...buildRuntimeStatusPayload(),
     qrRequired: snapshot.qrRequired,
@@ -120,6 +131,9 @@ async function persistConnectionStatus(overrides = {}) {
     connectionState: snapshot.connectionState,
     stateChangedAt: snapshot.since,
     lastHeartbeatAt: heartbeatAt,
+    recoveryAttempts: recAttempts,
+    lastRecoveryAt: recLast,
+    sessionCorrupted: recCorrupted,
   });
 
   lastHeartbeatAt = heartbeatAt;
@@ -134,27 +148,6 @@ async function transitionConnectionState(state, overrides = {}) {
   }
 
   await persistConnectionStatus(overrides);
-}
-
-function scheduleRecovery(reason, delayMs = 5000) {
-  if (recoveryTimeoutId) {
-    clearTimeout(recoveryTimeoutId);
-  }
-
-  recoveryTimeoutId = setTimeout(async () => {
-    recoveryTimeoutId = null;
-    try {
-      await transitionConnectionState(connectionStates.RECOVERING);
-      console.log('🔁 Iniciando recuperação do bot...', { reason, delayMs });
-      client.initialize().catch(err => {
-        console.error('❌ Falha na tentativa de recuperação:', err);
-        scheduleRecovery('recovery_error', 8000);
-      });
-    } catch (error) {
-      console.error('❌ Falha ao atualizar estado de recuperação:', error);
-      scheduleRecovery('state_transition_error', 8000);
-    }
-  }, delayMs);
 }
 
 function startHeartbeatLoop() {
@@ -175,9 +168,8 @@ function startHeartbeatLoop() {
       heartbeatIntervalId = null;
       console.log('[HEARTBEAT] Stopped heartbeat loop.');
     }
-    if (recoveryTimeoutId) {
-      clearTimeout(recoveryTimeoutId);
-      recoveryTimeoutId = null;
+    if (recoveryManager) {
+      recoveryManager.resetRecoveryState();
     }
   };
   process.on('SIGINT', stopHeartbeat);
@@ -382,15 +374,15 @@ client.on("qr", async (qr) => {
 
 client.on("ready", async () => {
   qrImageBase64Cache = null;
+  recoveryManager.resetRecoveryState();
   await transitionConnectionState(connectionStates.READY, { qrCode: null });
   console.log(`✅ ${CONFIGS.company?.empresa?.nome || 'Bot'} - Online!`);
 });
 
 client.on("auth_failure", async (message) => {
     qrImageBase64Cache = null;
-    await transitionConnectionState(connectionStates.AUTH_FAILURE, { qrCode: null });
     console.error("❌ Falha de autenticação do WhatsApp!", message || 'auth_failure');
-    scheduleRecovery('auth_failure', 5000);
+    await recoveryManager.handleFailure('auth_failure');
 });
 
 client.on("disconnected", async (reason) => {
@@ -399,8 +391,7 @@ client.on("disconnected", async (reason) => {
     if (reason) {
       console.log('[BOT] Motivo da desconexão:', reason);
     }
-    await transitionConnectionState(connectionStates.DISCONNECTED, { qrCode: null });
-    scheduleRecovery('disconnected', 5000);
+    await recoveryManager.handleFailure('disconnected');
 });
 
 // === INICIALIZAÇÃO ===
@@ -448,9 +439,9 @@ client.on("disconnected", async (reason) => {
   }
 
   console.log('🔌 Conectando ao WhatsApp (isso pode demorar)...');
-  client.initialize().catch(err => {
+  client.initialize().catch(async (err) => {
     console.error('❌ Erro na inicialização do cliente:', err);
-    scheduleRecovery('initialize_error', 8000);
+    await recoveryManager.handleFailure('initialize_error');
   });
   console.log('⌛ Aguardando eventos do WhatsApp...');
 })();

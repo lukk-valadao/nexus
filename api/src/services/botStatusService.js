@@ -60,6 +60,9 @@ function normalizeBotStatusRow(row) {
     internalPort: row.internal_port || null,
     internalHost: row.internal_host || null,
     qrCode: row.qr_code || null,
+    recoveryAttempts: row.recovery_attempts || 0,
+    lastRecoveryAt: row.last_recovery_at || null,
+    sessionCorrupted: row.session_corrupted === true,
   };
 }
 

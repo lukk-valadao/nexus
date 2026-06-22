@@ -171,3 +171,38 @@ test('DatabaseService.updateBotStatus persiste os novos campos internal_host e r
     db.pool.query = originalQuery;
   }
 });
+
+test('DatabaseService.updateBotStatus persiste os campos de auto-recovery', async () => {
+  const db = require('../services/DatabaseService');
+  const originalQuery = db.pool.query;
+
+  try {
+    let queryExecuted = false;
+    const now = new Date();
+    db.pool.query = async (text, params) => {
+      if (text.includes('INSERT INTO bot_status')) {
+        queryExecuted = true;
+        // params: companyId, botInstanceId, status, qr_code, qrRequired, health, runtime, sessionPath, internalPort, internalHost, readiness, connectionState, stateChangedAt, lastHeartbeatAt, recoveryAttempts, lastRecoveryAt, sessionCorrupted
+        assert.equal(params[0], COMPANY_ID);
+        assert.equal(params[1], 'tenant-a');
+        assert.equal(params[14], 3);
+        assert.deepEqual(params[15], now);
+        assert.equal(params[16], true);
+      }
+      return { rowCount: 1, rows: [] };
+    };
+
+    await db.updateBotStatus('online', null, {
+      companyId: COMPANY_ID,
+      botInstanceId: 'tenant-a',
+      connectionState: 'recovering',
+      recoveryAttempts: 3,
+      lastRecoveryAt: now,
+      sessionCorrupted: true,
+    });
+
+    assert.equal(queryExecuted, true);
+  } finally {
+    db.pool.query = originalQuery;
+  }
+});
