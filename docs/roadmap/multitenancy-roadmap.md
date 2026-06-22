@@ -191,6 +191,14 @@ Estado implementado:
 * Campos de auto-recuperação (`recovery_attempts`, `last_recovery_at`, `session_corrupted`) persistidos na tabela `bot_status`.
 * Estado de reautenticação forçada (`waiting_qr`) após `N` falhas consecutivas de reconexão.
 
+Atualização pós-Fase 8.4.3 — QR Lifecycle
+
+Estado implementado:
+* `QRManager` armazenando as imagens de QR Code estritamente em memória RAM.
+* Expiração rígida (TTL de 60 segundos) para pareamento.
+* API Administrativa buscando o QR Code dinamicamente do container do bot via `GET /internal/bot/qr` protegido por `x-internal-api-key`.
+* Banco de dados PostgreSQL 100% limpo de payloads pesados de imagens binárias.
+
 Minha decisão técnica principal
 
 Eu seguiria com:

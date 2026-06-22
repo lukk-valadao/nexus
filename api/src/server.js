@@ -2909,7 +2909,37 @@ app.get('/api/bot/status', async (req, res) => {
         }
 
         if (result.rows.length > 0) {
-            res.json(normalizeBotStatusRow(result.rows[0]));
+            const row = normalizeBotStatusRow(result.rows[0]);
+            if (row && row.connectionState === 'waiting_qr' && row.internalHost && row.internalPort) {
+                try {
+                    const axios = require('axios');
+                    const internalUrl = `http://${row.internalHost}:${row.internalPort}/internal/bot/qr`;
+                    const qrResponse = await axios.get(internalUrl, {
+                        headers: {
+                            'x-internal-api-key': process.env.INTERNAL_API_KEY || process.env.ADMIN_API_KEY || ''
+                        },
+                        timeout: 2000
+                    });
+                    if (qrResponse.data?.available) {
+                        row.qrCode = qrResponse.data.qrCode || null;
+                        row.qrAvailable = true;
+                        row.qrExpiresAt = qrResponse.data.expiresAt || null;
+                        row.qrRemainingSeconds = qrResponse.data.remainingSeconds ?? 0;
+                    } else {
+                        row.qrCode = null;
+                        row.qrAvailable = false;
+                    }
+                } catch (err) {
+                    console.error('[API BOT STATUS] Failed to query dynamic QR from bot:', err.message);
+                    row.qrCode = null;
+                    row.qrAvailable = false;
+                }
+            } else {
+                if (row) {
+                    row.qrAvailable = false;
+                }
+            }
+            res.json(row);
         } else {
             res.status(404).json({ error: 'Bot status not found' });
         }

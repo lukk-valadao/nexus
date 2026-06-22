@@ -22,6 +22,7 @@ const {
   isReadyConnectionState,
 } = require('./src/runtime/ConnectionStateManager');
 const RecoveryManager = require('./src/runtime/RecoveryManager');
+const QRManager = require('./src/runtime/QRManager');
 
 // IRON SHELL: Verifica a validade e amarração do Hardware ANTES de seguir
 // verifyLicense();
@@ -86,6 +87,8 @@ const recoveryManager = new RecoveryManager({
   maxAttempts: 3,
 });
 
+const qrManager = new QRManager({ ttlSeconds: 60 });
+
 function buildRuntimeStatusPayload(overrides = {}) {
   return {
     companyId: runtimeConfig.companyId,
@@ -124,7 +127,7 @@ async function persistConnectionStatus(overrides = {}) {
   const recLast = overrides.lastRecoveryAt !== undefined ? overrides.lastRecoveryAt : (recoveryManager ? recoveryManager.getLastRecoveryAt() : null);
   const recCorrupted = overrides.sessionCorrupted !== undefined ? overrides.sessionCorrupted : (recoveryManager ? recoveryManager.isSessionCorrupted() : false);
 
-  await db.updateBotStatus(snapshot.status, snapshot.qrCode ?? qrImageBase64Cache, {
+  await db.updateBotStatus(snapshot.status, null, {
     ...buildRuntimeStatusPayload(),
     qrRequired: snapshot.qrRequired,
     health: snapshot.health,
@@ -253,6 +256,33 @@ const internalServer = http.createServer((req, res) => {
     return;
   }
 
+  if (req.method === 'GET' && req.url === '/internal/bot/qr') {
+    const apiKey = req.headers['x-internal-api-key'] || req.headers['x-api-key'];
+    const expectedApiKey = runtimeConfig.internalApiKey;
+    if (!apiKey || apiKey !== expectedApiKey) {
+      res.writeHead(401, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'Unauthorized' }));
+      return;
+    }
+
+    const qrCode = qrManager.getCurrentQR();
+    if (qrCode) {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({
+        available: true,
+        qrCode,
+        expiresAt: qrManager.getExpiresAt().toISOString(),
+        remainingSeconds: qrManager.getRemainingSeconds(),
+      }));
+    } else {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({
+        available: false,
+      }));
+    }
+    return;
+  }
+
   if (req.method === 'GET' && req.url === '/health') {
     const snapshot = getConnectionStateSnapshot();
     res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -353,9 +383,8 @@ client.on("message", async (msg) => {
 client.on("qr", async (qr) => {
   console.log("📲 Escaneie o QR Code:");
   qrcodeTerminal.generate(qr, { small: true });
-  await transitionConnectionState(connectionStates.WAITING_QR, { qrCode: null });
   
-  // Gera imagem Base64 e salva no banco
+  // Gera imagem Base64 e salva em memória no qrManager
   try {
     const qrImageBase64 = await qrcodeImage.toDataURL(qr, {
       width: 800,
@@ -365,28 +394,28 @@ client.on("qr", async (qr) => {
         light: '#FFFFFF'
       }
     });
-    qrImageBase64Cache = qrImageBase64;
-    await transitionConnectionState(connectionStates.WAITING_QR, { qrCode: qrImageBase64 });
+    qrManager.setCurrentQR(qrImageBase64);
+    await transitionConnectionState(connectionStates.WAITING_QR);
   } catch (err) {
     console.error('Erro ao gerar imagem QR:', err);
   }
 });
 
 client.on("ready", async () => {
-  qrImageBase64Cache = null;
+  qrManager.clearQR();
   recoveryManager.resetRecoveryState();
-  await transitionConnectionState(connectionStates.READY, { qrCode: null });
+  await transitionConnectionState(connectionStates.READY);
   console.log(`✅ ${CONFIGS.company?.empresa?.nome || 'Bot'} - Online!`);
 });
 
 client.on("auth_failure", async (message) => {
-    qrImageBase64Cache = null;
+    qrManager.clearQR();
     console.error("❌ Falha de autenticação do WhatsApp!", message || 'auth_failure');
     await recoveryManager.handleFailure('auth_failure');
 });
 
 client.on("disconnected", async (reason) => {
-    qrImageBase64Cache = null;
+    qrManager.clearQR();
     console.log("❌ Bot desconectado!");
     if (reason) {
       console.log('[BOT] Motivo da desconexão:', reason);
