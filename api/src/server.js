@@ -194,7 +194,6 @@ function noStoreMiddleware(req, res, next) {
 
 app.use(['/api/security', '/api/shadowsec', '/api/events/stream'], noStoreMiddleware);
 
-
 function slugifyRegistrationCompanyName(value) {
     return String(value || '')
         .normalize('NFD')
@@ -1105,7 +1104,6 @@ const authMiddleware = createTenantAuthMiddleware({
     onSecurityEvent: trackSecurityEvent,
 });
 
-// === ROTAS PÚBLICAS (SEM AUTH) ===
 // === ROTAS PÚBLICAS (SEM AUTH) ===
 app.get('/api/public/platform-entry', (req, res) => {
     res.json({
@@ -3349,7 +3347,6 @@ app.get('/api/bot/container-status', async (req, res) => {
     try {
         const companyId = req.query.companyId || req.tenant?.companyId || req.headers['x-company-id'] || req.headers['x-tenant-id'] || null;
         const botInstanceId = req.query.botInstanceId || req.headers['x-bot-instance-id'] || null;
-
         const allowGlobalFallback = req.user?.role === 'superadmin';
         const status = await botLifecycleService.getStatus(companyId, botInstanceId, { allowGlobalFallback });
         res.json(status);
@@ -3370,7 +3367,7 @@ app.post('/api/bot/control', validateBody(containerControlSchema), async (req, r
         console.log(`[DOCKER AUDIT] Action ${action} performed on bot service (companyId: ${companyId || 'legacy'}, instanceId: ${botInstanceId || 'legacy'}) by IP: ${req.ip}`);
         res.json({ success: true, message: `Container ${action}ed successfully` });
     } catch (err) {
-        if (err.code === 'BOT_INSTANCE_NOT_FOUND' || err.code === 'BOT_INSTANCE_DISABLED' || err.code === 'CONTAINER_NOT_FOUND') {
+        if (err.code === 'BOT_INSTANCE_NOT_FOUND' || err.code === 'BOT_INSTANCE_DISABLED' || err.code === 'CONTAINER_NOT_FOUND' || err.code === 'BOT_INSTANCE_REQUIRED') {
             return res.status(err.statusCode || 400).json({ error: err.message });
         }
         console.error(`[DOCKER ERROR] Action ${action} failed:`, err.message);

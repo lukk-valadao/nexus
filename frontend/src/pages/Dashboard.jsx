@@ -12,13 +12,13 @@ import {
   MessageCircleMore,
   MessageSquare,
   Percent,
-  Power,
-  PowerOff,
   RefreshCw,
   TrendingUp,
 } from 'lucide-react';
 import { API_URL, fetchWithAuth } from '../api';
 import { getProfessionalColor, getProfessionalColorLegend } from '../utils/colorHelper';
+
+const BOT_NOT_REGISTERED_STATES = new Set(['not_registered', 'not_configured']);
 
 const appointmentStatusMeta = {
   scheduled: { label: 'Agendado', tone: 'bg-sky-500/10 text-sky-300 border-sky-500/20' },
@@ -290,9 +290,10 @@ function OverviewList({ appointments, leads }) {
         />
         <div className="space-y-3">
           {appointments.length ? appointments.map(item => <AppointmentCard key={item.id} appointment={item} />) : (
-            <div className="border border-dashed border-[#262626] rounded-xl px-4 py-8 text-center text-sm text-neutral-500">
-              Nenhum agendamento recente.
-            </div>
+            <EmptyOperationalState
+              title="Sem agendamentos"
+              description="Ainda não existem agendamentos para esta empresa. Eles aparecerão aqui quando a operação começar ou quando a agenda for alimentada manualmente."
+            />
           )}
         </div>
       </section>
@@ -305,9 +306,10 @@ function OverviewList({ appointments, leads }) {
         />
         <div className="space-y-3">
           {leads.length ? leads.map(item => <LeadCard key={item.id} lead={item} />) : (
-            <div className="border border-dashed border-[#262626] rounded-xl px-4 py-8 text-center text-sm text-neutral-500">
-              Nenhuma mensagem recente.
-            </div>
+            <EmptyOperationalState
+              title="Sem mensagens e leads"
+              description="Ainda não existem conversas registradas para esta empresa. Isso é esperado enquanto o bot ainda não foi ativado."
+            />
           )}
         </div>
       </section>
@@ -588,10 +590,83 @@ function ProfessionalLegend({ professionals, queueStatus, todayQueue, selectedQu
   );
 }
 
+function getBotPanelMeta(botStatus) {
+  const connectionState = botStatus?.connectionState || 'disconnected';
+
+  if (botStatus?.registered === false || BOT_NOT_REGISTERED_STATES.has(connectionState)) {
+    return {
+      label: 'BOT AINDA NÃO ATIVADO',
+      detail: 'Sua empresa foi aprovada. A ativação do WhatsApp será feita manualmente na próxima etapa pelo time Nexus.',
+      tone: 'text-sky-300',
+      iconTone: 'bg-sky-500/15 text-sky-300',
+    };
+  }
+
+  switch (connectionState) {
+    case 'ready':
+      return {
+        label: 'CONECTADO',
+        detail: 'Bot pronto para processar mensagens.',
+        tone: 'text-emerald-400',
+        iconTone: 'bg-emerald-500/20 text-emerald-400 animate-pulse',
+      };
+    case 'waiting_qr':
+      return {
+        label: 'AGUARDANDO QR',
+        detail: 'É preciso escanear o QR Code no painel de conexão.',
+        tone: 'text-amber-400',
+        iconTone: 'bg-amber-500/20 text-amber-400 animate-pulse',
+      };
+    case 'recovering':
+    case 'degraded':
+      return {
+        label: 'EM RECUPERAÇÃO',
+        detail: 'O runtime reportou degradação ou tentativa de recuperação.',
+        tone: 'text-sky-400',
+        iconTone: 'bg-sky-500/20 text-sky-400 animate-pulse',
+      };
+    case 'auth_failure':
+      return {
+        label: 'FALHA DE AUTENTICAÇÃO',
+        detail: 'A sessão do WhatsApp precisa ser refeita.',
+        tone: 'text-rose-400',
+        iconTone: 'bg-rose-500/20 text-rose-400',
+      };
+    case 'starting':
+      return {
+        label: 'INICIANDO',
+        detail: 'O runtime do bot está subindo.',
+        tone: 'text-cyan-400',
+        iconTone: 'bg-cyan-500/20 text-cyan-400 animate-pulse',
+      };
+    default:
+      return {
+        label: 'DESCONECTADO',
+        detail: 'O bot reportou desconexão no registry.',
+        tone: 'text-red-400',
+        iconTone: 'bg-red-500/20 text-red-400',
+      };
+  }
+}
+
+function EmptyOperationalState({ title, description }) {
+  return (
+    <div className="border border-dashed border-[#262626] rounded-2xl px-5 py-8 text-center text-sm bg-black/20">
+      <p className="font-semibold text-white">{title}</p>
+      <p className="text-neutral-500 mt-2 max-w-xl mx-auto">{description}</p>
+    </div>
+  );
+}
+
 export default function Dashboard() {
   const [metrics, setMetrics] = useState([]);
-  const [botStatus, setBotStatus] = useState({ running: false, status: 'loading' });
-  const [loadingAction, setLoadingAction] = useState(null);
+  const [botStatus, setBotStatus] = useState({
+    registered: false,
+    connectionState: 'not_registered',
+    readiness: 'not_configured',
+    operationalStatus: 'not_configured',
+    message: 'Bot ainda não ativado',
+  });
   const [appointments, setAppointments] = useState([]);
   const [leads, setLeads] = useState([]);
   const [professionals, setProfessionals] = useState([]);
@@ -609,7 +684,7 @@ export default function Dashboard() {
   };
 
   const fetchBotStatus = () => {
-    fetchWithAuth(`${API_URL}/api/bot/container-status`)
+    fetchWithAuth(`${API_URL}/api/bot/status`)
       .then(r => r.json())
       .then(d => setBotStatus(d))
       .catch(e => console.error(e));
@@ -669,24 +744,6 @@ export default function Dashboard() {
     return () => clearInterval(interval);
   }, [selectedQueueDate]);
 
-  const handleBotControl = async (action) => {
-    setLoadingAction(action);
-    try {
-      const res = await fetchWithAuth(`${API_URL}/api/bot/control`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action }),
-      });
-      if (res.ok) {
-        setTimeout(fetchBotStatus, 2000);
-      }
-    } catch (e) {
-      console.error(e);
-    } finally {
-      setLoadingAction(null);
-    }
-  };
-
   const totalMsg = metrics.reduce((acc, curr) => acc + curr.total_mensagens, 0);
   const totalCorrect = metrics.reduce((acc, curr) => acc + curr.respostas_corretas, 0);
   const flowSuccess = metrics.reduce((acc, curr) => acc + curr.fluxos_concluidos, 0);
@@ -707,6 +764,15 @@ export default function Dashboard() {
     { title: 'Respostas da IA', value: totalIA, note: `${iaRate}% de aderência`, icon: Brain, color: 'text-violet-400', bg: 'bg-violet-400/10' },
     { title: 'Fallbacks', value: fallbacks, note: `${Math.max(0, freshMessages - activeConversations)} pendências frias`, icon: AlertTriangle, color: 'text-orange-400', bg: 'bg-orange-400/10' },
   ];
+  const botMeta = getBotPanelMeta(botStatus);
+  const hasOperationalData = appointments.length > 0 || leads.length > 0 || professionals.length > 0;
+  const hasMetricActivity = metrics.some((item) => (
+    Number(item.total_mensagens || 0) > 0 ||
+    Number(item.respostas_corretas || 0) > 0 ||
+    Number(item.fluxos_concluidos || 0) > 0 ||
+    Number(item.fallbacks_acionados || 0) > 0 ||
+    Number(item.ia_requests || 0) > 0
+  ));
 
   const renderOverviewContent = () => {
     if (overviewFilter === 'appointments') {
@@ -767,49 +833,51 @@ export default function Dashboard() {
 
         <div className="bg-[#0A0A0A] p-4 rounded-2xl border border-[#262626] flex items-center gap-6">
           <div className="flex items-center gap-3 pr-6 border-r border-[#262626]">
-            <div className={`p-2 rounded-full ${botStatus.running ? 'bg-emerald-500/20 text-emerald-400 animate-pulse' : 'bg-red-500/20 text-red-400'}`}>
+            <div className={`p-2 rounded-full ${botMeta.iconTone}`}>
               <Activity className="w-5 h-5" />
             </div>
             <div>
               <p className="text-[10px] uppercase font-bold text-neutral-400 tracking-widest">Status do Bot</p>
-              <p className={`text-sm font-bold ${botStatus.running ? 'text-emerald-400' : 'text-red-400'}`}>
-                {botStatus.running ? 'ONLINE' : 'OFFLINE'}
+              <p className={`text-sm font-bold ${botMeta.tone}`}>
+                {botMeta.label}
               </p>
             </div>
           </div>
 
-          <div className="flex gap-2">
-            {!botStatus.running ? (
-              <button
-                onClick={() => handleBotControl('start')}
-                disabled={loadingAction === 'start'}
-                className="p-3 bg-emerald-500 text-white rounded-xl hover:scale-105 active:scale-95 transition-all shadow-lg shadow-emerald-500/20 disabled:opacity-50"
-                title="Ligar Bot"
-              >
-                {loadingAction === 'start' ? <RefreshCw className="w-5 h-5 animate-spin" /> : <Power className="w-5 h-5" />}
-              </button>
-            ) : (
-              <button
-                onClick={() => handleBotControl('stop')}
-                disabled={loadingAction === 'stop'}
-                className="p-3 bg-red-500/10 text-red-400 border border-red-500/20 rounded-xl hover:bg-red-500/20 transition-all disabled:opacity-50"
-                title="Desligar Bot"
-              >
-                {loadingAction === 'stop' ? <RefreshCw className="w-5 h-5 animate-spin" /> : <PowerOff className="w-5 h-5" />}
-              </button>
-            )}
-
-            <button
-              onClick={() => handleBotControl('restart')}
-              disabled={loadingAction === 'restart' || !botStatus.running}
-              className="p-3 bg-white/5 text-neutral-300 border border-white/10 rounded-xl hover:bg-white/10 transition-all disabled:opacity-30"
-              title="Reiniciar Bot"
-            >
-              <RefreshCw className={`w-5 h-5 ${loadingAction === 'restart' ? 'animate-spin' : ''}`} />
-            </button>
+          <div className="text-right">
+            <p className="text-xs font-bold uppercase tracking-widest text-neutral-500">
+              {botStatus?.registered === false ? 'ativação pendente' : (botStatus?.botInstanceId || 'sem-instancia')}
+            </p>
+            <p className="text-xs text-neutral-400 mt-1">{botMeta.detail}</p>
+            <p className="text-[10px] text-neutral-500 mt-2">
+              Readiness: <span className="text-neutral-300">{botStatus?.readiness || 'not_configured'}</span>
+            </p>
           </div>
         </div>
       </header>
+
+      {(botStatus?.registered === false || !hasMetricActivity || !hasOperationalData) && (
+        <section className="bg-[#0A0A0A] p-5 rounded-2xl border border-[#262626] space-y-4">
+          {botStatus?.registered === false && (
+            <EmptyOperationalState
+              title="Bot ainda não ativado"
+              description="Sua empresa foi aprovada e o acesso ao painel está liberado. A ativação do WhatsApp será feita manualmente pelo time Nexus, sem QR automático, sem provisioning e sem criação de container nesta fase."
+            />
+          )}
+          {!hasMetricActivity && (
+            <EmptyOperationalState
+              title="Sem métricas operacionais por enquanto"
+              description="Ainda não houve mensagens, fluxos, IA ou atendimento suficiente para gerar métricas. Os indicadores permanecem em zero até o início da operação."
+            />
+          )}
+          {!hasOperationalData && (
+            <EmptyOperationalState
+              title="Empresa nova, operação ainda vazia"
+              description="Ainda não existem agendamentos, profissionais ou leads para esta empresa. Você pode configurar equipe e catálogo em Configurações antes da ativação do bot."
+            />
+          )}
+        </section>
+      )}
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
         {statCards.map((stat) => (

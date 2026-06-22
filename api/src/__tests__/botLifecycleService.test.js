@@ -161,9 +161,26 @@ test('getStatus returns detailed observability status', async () => {
   assert.equal(status.companyId, 'company-a');
   assert.equal(status.botInstanceId, 'inst-a');
   assert.equal(status.status, 'running');
+  assert.equal(status.connectionState, 'disconnected');
   assert.equal(status.health, 'healthy');
   assert.equal(status.readiness, 'ready');
   assert.equal(status.stale, false);
+  assert.equal(status.registered, true);
+});
+
+test('getStatus returns registry-safe placeholder when no instance is registered', async () => {
+  const { mockPool, mockDocker } = createMocks({ botStatuses: [], containers: [] });
+  const service = new BotLifecycleService({ pool: mockPool, docker: mockDocker });
+
+  const status = await service.getStatus('company-missing', null);
+
+  assert.equal(status.registered, false);
+  assert.equal(status.status, 'not_registered');
+  assert.equal(status.connectionState, 'not_registered');
+  assert.equal(status.running, false);
+  assert.equal(status.readiness, 'not_configured');
+  assert.equal(status.operationalStatus, 'not_configured');
+  assert.equal(status.message, 'Bot ainda não ativado');
 });
 
 test('controlAction executes start, stop, restart operations', async () => {
@@ -231,6 +248,16 @@ test('controlAction blocks operations on disabled instance', async () => {
   await assert.rejects(
     () => service.controlAction('company-disabled', 'inst-disabled', 'restart'),
     /is disabled and cannot perform/
+  );
+});
+
+test('controlAction requires explicit bot target and never falls back to legacy container', async () => {
+  const { mockPool, mockDocker } = createMocks({ botStatuses: [], containers: [] });
+  const service = new BotLifecycleService({ pool: mockPool, docker: mockDocker });
+
+  await assert.rejects(
+    () => service.controlAction(null, null, 'start'),
+    /Bot instance target is required/
   );
 });
 

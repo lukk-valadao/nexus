@@ -2771,48 +2771,55 @@ export default function Settings() {
               <div className="grid grid-cols-1 gap-8">
                 {/* MÓDULO: EQUIPE (BARBEIROS) */}
                 {gestaoSubTab === 'equipe' && (
-                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                    {professionals.filter(p => p.active).map(p => (
-                      <div key={p.id} className="glass-panel p-6 rounded-[2.5rem] border border-[#262626] hover:border-primary/20 transition-all group">
-                        <div className="flex justify-between items-start mb-6">
-                          <div className="flex items-center gap-4">
-                            <div className="w-14 h-14 bg-primary/10 rounded-2xl flex items-center justify-center border border-primary/20">
-                              <Users className="w-7 h-7 text-primary" />
+                  professionals.filter(p => p.active).length > 0 ? (
+                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                      {professionals.filter(p => p.active).map(p => (
+                        <div key={p.id} className="glass-panel p-6 rounded-[2.5rem] border border-[#262626] hover:border-primary/20 transition-all group">
+                          <div className="flex justify-between items-start mb-6">
+                            <div className="flex items-center gap-4">
+                              <div className="w-14 h-14 bg-primary/10 rounded-2xl flex items-center justify-center border border-primary/20">
+                                <Users className="w-7 h-7 text-primary" />
+                              </div>
+                              <div>
+                                <h4 className="text-white font-bold">{p.name}</h4>
+                                <p className="text-[10px] text-neutral-400 uppercase font-black tracking-widest">{p.role}</p>
+                              </div>
                             </div>
-                            <div>
-                              <h4 className="text-white font-bold">{p.name}</h4>
-                              <p className="text-[10px] text-neutral-400 uppercase font-black tracking-widest">{p.role}</p>
+                            <div className={`w-2 h-2 rounded-full ${p.active ? 'bg-emerald-500 shadow-[0_0_10px_#10b981]' : 'bg-red-500'}`} />
+                          </div>
+
+                          <div className="space-y-4 pt-4 border-t border-[#262626] text-[10px] font-bold text-neutral-400 uppercase tracking-tight">
+                            <div className="flex justify-between">
+                              <span>Especialidades</span>
+                              <span className="text-white">{p.specialties?.length || 0} Itens</span>
+                            </div>
+                            <div className="flex flex-wrap gap-1 pt-2">
+                              {Array.isArray(p.specialties) ? p.specialties.map(s => (
+                                <span key={s} className="bg-[#0A0A0A] px-2 py-1 rounded-md border border-[#262626] text-primary/70">{s}</span>
+                              )) : (
+                                <span className="text-[9px] text-neutral-400 italic opacity-50">Nenhuma especialidade</span>
+                              )}
                             </div>
                           </div>
-                          <div className={`w-2 h-2 rounded-full ${p.active ? 'bg-emerald-500 shadow-[0_0_10px_#10b981]' : 'bg-red-500'}`} />
-                        </div>
 
-                        <div className="space-y-4 pt-4 border-t border-[#262626] text-[10px] font-bold text-neutral-400 uppercase tracking-tight">
-                          <div className="flex justify-between">
-                            <span>Especialidades</span>
-                            <span className="text-white">{p.specialties?.length || 0} Itens</span>
-                          </div>
-                          <div className="flex flex-wrap gap-1 pt-2">
-                            {Array.isArray(p.specialties) ? p.specialties.map(s => (
-                              <span key={s} className="bg-[#0A0A0A] px-2 py-1 rounded-md border border-[#262626] text-primary/70">{s}</span>
-                            )) : (
-                              <span className="text-[9px] text-neutral-400 italic opacity-50">Nenhuma especialidade</span>
-                            )}
+                          <div className="grid grid-cols-1 gap-2 mt-6">
+                            <button onClick={() => handleOpenProfModal(p)} className="py-3 bg-[#0A0A0A] hover:bg-primary hover:text-secondary rounded-2xl text-[10px] font-black uppercase tracking-widest transition-all">Editar Perfil</button>
                           </div>
                         </div>
-
-                        <div className="grid grid-cols-1 gap-2 mt-6">
-                          <button onClick={() => handleOpenProfModal(p)} className="py-3 bg-[#0A0A0A] hover:bg-primary hover:text-secondary rounded-2xl text-[10px] font-black uppercase tracking-widest transition-all">Editar Perfil</button>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <EmptyCollectionState
+                      title="Nenhum profissional ativo ainda"
+                      description="Sua empresa foi aprovada, mas a equipe operacional ainda não foi cadastrada. Você já pode usar o painel e adicionar profissionais quando estiver pronto."
+                    />
+                  )
                 )}
 
                 {/* MÓDULO: SERVIÇOS PROFISSIONAIS */}
                 {gestaoSubTab === 'catalogo' && (
                   <div className="grid grid-cols-1 gap-4">
-                    {dbServices.map(s => (
+                    {dbServices.length > 0 ? dbServices.map(s => (
                       <div key={s.id} className="glass-panel p-6 rounded-3xl border border-[#262626] flex items-center justify-between group hover:border-emerald-500/20 transition-all">
                         <div className="flex items-center gap-6">
                           <div className="w-12 h-12 bg-emerald-500/10 rounded-2xl flex items-center justify-center border border-emerald-500/20 text-emerald-400">
@@ -2840,7 +2847,12 @@ export default function Settings() {
                           </div>
                         </div>
                       </div>
-                    ))}
+                    )) : (
+                      <EmptyCollectionState
+                        title="Nenhum serviço cadastrado"
+                        description="Ainda não há serviços configurados para este tenant. O painel continua funcional e você pode adicionar o catálogo operacional manualmente."
+                      />
+                    )}
 
                     <button onClick={() => handleOpenServiceModal()} className="glass-panel p-8 rounded-3xl border border-dashed border-white/10 hover:border-emerald-500/40 flex items-center justify-center gap-4 transition-all text-neutral-400 hover:text-emerald-400 font-black uppercase text-[10px] tracking-widest">
                       <PlusCircle className="w-6 h-6" /> Adicionar Novo Serviço ou Produto
@@ -2863,7 +2875,7 @@ export default function Settings() {
                     </div>
 
                     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                      {products.map(p => (
+                      {products.length > 0 ? products.map(p => (
                         <div key={p.id} className="glass-panel p-6 rounded-[2.5rem] border border-[#262626] hover:border-amber-500/20 transition-all group relative">
                           <div className="flex justify-between items-start mb-4 pr-16 text-left">
                             <div className="space-y-1">
@@ -2906,7 +2918,14 @@ export default function Settings() {
                             </div>
                           </div>
                         </div>
-                      ))}
+                      )) : (
+                        <div className="md:col-span-2 lg:col-span-3">
+                          <EmptyCollectionState
+                            title="Nenhum produto cadastrado"
+                            description="A área de estoque ainda está vazia. Isso não bloqueia o painel da empresa aprovada e nenhum item é publicado no bot automaticamente."
+                          />
+                        </div>
+                      )}
 
                       <button onClick={() => handleOpenProductModal()} className="glass-panel p-8 rounded-[2.5rem] border border-dashed border-white/10 hover:border-amber-500/40 flex items-center justify-center gap-4 transition-all text-neutral-400 hover:text-amber-400 font-black uppercase text-[10px] tracking-widest">
                         <PlusCircle className="w-6 h-6" /> Adicionar Novo Produto
@@ -2919,7 +2938,7 @@ export default function Settings() {
                 {gestaoSubTab === 'usuarios' && (
                   <div className="space-y-6">
                     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                      {users.map(u => (
+                      {users.length > 0 ? users.map(u => (
                         <div key={u.id} className="glass-panel p-6 rounded-[2.5rem] border border-[#262626] hover:border-primary/20 transition-all group relative overflow-hidden">
                           <div className={`absolute top-0 right-0 px-4 py-1 rounded-bl-2xl text-[8px] font-black uppercase tracking-widest ${u.role === 'admin' ? 'bg-amber-500/20 text-amber-500' :
                               u.role === 'superadmin' ? 'bg-primary/20 text-primary' :
@@ -2992,7 +3011,14 @@ export default function Settings() {
                             })()}
                           </div>
                         </div>
-                      ))}
+                      )) : (
+                        <div className="md:col-span-2 lg:col-span-3">
+                          <EmptyCollectionState
+                            title="Nenhum usuário encontrado"
+                            description="Ainda não há usuários adicionais cadastrados para esta empresa. O acesso inicial continua válido e você pode adicionar novas contas manualmente."
+                          />
+                        </div>
+                      )}
 
                       <button onClick={() => handleOpenUserModal()} className="glass-panel p-6 rounded-[2.5rem] border border-dashed border-white/10 hover:border-primary/50 flex flex-col items-center justify-center gap-4 transition-all group h-full min-h-[250px]">
                         <div className="w-12 h-12 bg-[#0A0A0A] group-hover:bg-primary/20 rounded-full flex items-center justify-center transition-all">

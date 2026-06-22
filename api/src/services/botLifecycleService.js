@@ -1,24 +1,60 @@
 const { BotDiscoveryService } = require('./botDiscoveryService');
 
+function scoreInstance(instance) {
+  const readinessScore = instance.readiness === 'ready'
+    ? 4
+    : instance.readiness === 'waiting_qr'
+      ? 3
+      : instance.readiness === 'starting'
+        ? 2
+        : instance.readiness === 'degraded'
+          ? 1
+          : 0;
+
+  const heartbeatScore = instance.lastHeartbeatAt ? new Date(instance.lastHeartbeatAt).getTime() : 0;
+  return { readinessScore, heartbeatScore };
+}
+
+function selectPreferredInstance(instances = []) {
+  return [...instances].sort((left, right) => {
+    const leftScore = scoreInstance(left);
+    const rightScore = scoreInstance(right);
+
+    if (leftScore.readinessScore !== rightScore.readinessScore) {
+      return rightScore.readinessScore - leftScore.readinessScore;
+    }
+
+    return rightScore.heartbeatScore - leftScore.heartbeatScore;
+  })[0] || null;
+}
+
 class BotLifecycleService {
   constructor({ pool, docker }) {
     this.pool = pool;
     this.docker = docker;
   }
 
-  async resolveContainer(companyId, botInstanceId) {
-    if (!companyId || !botInstanceId) {
-      // Legacy fallback
-      const containers = await this.docker.listContainers({ all: true });
-      const legacyBot = containers.find(c => c.Labels?.['com.docker.compose.service'] === 'bot');
-      if (!legacyBot) {
-        throw new Error('legacy_bot_container_not_found');
-      }
-      return this.docker.getContainer(legacyBot.Id);
+  async resolveRegistryInstance(companyId, botInstanceId, options = {}) {
+    const discovery = new BotDiscoveryService(this.pool);
+    let instance = null;
+
+    if (companyId) {
+      instance = await discovery.resolveInstance(companyId, botInstanceId || null, { enabledOnly: false });
+    } else if (botInstanceId) {
+      const matches = await discovery.listInstances({ enabledOnly: false, botInstanceId });
+      instance = selectPreferredInstance(matches);
     }
 
-    const discovery = new BotDiscoveryService(this.pool);
-    const instance = await discovery.resolveInstance(companyId, botInstanceId, { enabledOnly: false });
+    if (!instance && options.allowGlobalFallback === true) {
+      const allInstances = await discovery.listInstances({ enabledOnly: false });
+      instance = selectPreferredInstance(allInstances);
+    }
+
+    return instance || null;
+  }
+
+  async resolveContainer(companyId, botInstanceId, options = {}) {
+    const instance = await this.resolveRegistryInstance(companyId, botInstanceId, options);
     if (!instance) {
       const error = new Error(`Bot instance not found for company ${companyId} and instance ${botInstanceId}`);
       error.code = 'BOT_INSTANCE_NOT_FOUND';
@@ -58,40 +94,33 @@ class BotLifecycleService {
     return this.docker.getContainer(match.Id);
   }
 
-  async getStatus(companyId, botInstanceId) {
-    if (!companyId || !botInstanceId) {
-      // Legacy fallback
-      const container = await this.resolveContainer(companyId, botInstanceId);
-      const data = await container.inspect();
+  async getStatus(companyId, botInstanceId, options = {}) {
+    const instance = await this.resolveRegistryInstance(companyId, botInstanceId, options);
+    if (!instance) {
       return {
-        companyId: null,
-        botInstanceId: 'bot-primary',
-        containerName: data.Name,
-        status: data.State.Status,
+        companyId: companyId || null,
+        botInstanceId: botInstanceId || null,
+        containerName: null,
+        status: 'not_registered',
+        connectionState: 'not_registered',
         health: 'unknown',
-        readiness: 'unknown',
+        readiness: 'not_configured',
+        operationalStatus: 'not_configured',
+        message: 'Bot ainda não ativado',
         lastHeartbeatAt: null,
         stale: false,
-        enabled: true,
-        running: data.State.Running,
-        startedAt: data.State.StartedAt,
-        exitCode: data.State.ExitCode
+        enabled: false,
+        running: false,
+        startedAt: null,
+        exitCode: null,
+        registered: false,
       };
-    }
-
-    const discovery = new BotDiscoveryService(this.pool);
-    const instance = await discovery.resolveInstance(companyId, botInstanceId, { enabledOnly: false });
-    if (!instance) {
-      const error = new Error(`Bot instance not found for company ${companyId} and instance ${botInstanceId}`);
-      error.code = 'BOT_INSTANCE_NOT_FOUND';
-      error.statusCode = 404;
-      throw error;
     }
 
     let container;
     let inspectData = null;
     try {
-      container = await this.resolveContainer(companyId, botInstanceId);
+      container = await this.resolveContainer(instance.companyId, instance.botInstanceId, options);
       inspectData = await container.inspect();
     } catch (err) {
       if (err.statusCode !== 404) {
@@ -104,34 +133,42 @@ class BotLifecycleService {
       botInstanceId: instance.botInstanceId,
       containerName: inspectData ? inspectData.Name : null,
       status: inspectData ? inspectData.State.Status : 'not_found',
+      connectionState: instance.connectionState || 'disconnected',
       health: instance.health || 'unknown',
-      readiness: instance.readiness || 'not_ready',
+      readiness: instance.readiness || 'unavailable',
       lastHeartbeatAt: instance.lastHeartbeatAt,
       stale: instance.stale,
       enabled: instance.enabled,
       running: inspectData ? inspectData.State.Running : false,
       startedAt: inspectData ? inspectData.State.StartedAt : null,
-      exitCode: inspectData ? inspectData.State.ExitCode : null
+      exitCode: inspectData ? inspectData.State.ExitCode : null,
+      internalHost: instance.internalHost || null,
+      internalPort: instance.internalPort || null,
+      registered: true,
     };
   }
 
   async controlAction(companyId, botInstanceId, action) {
-    if (companyId && botInstanceId) {
-      const discovery = new BotDiscoveryService(this.pool);
-      const instance = await discovery.resolveInstance(companyId, botInstanceId, { enabledOnly: false });
-      if (!instance) {
-        const error = new Error(`Bot instance not found for company ${companyId} and instance ${botInstanceId}`);
-        error.code = 'BOT_INSTANCE_NOT_FOUND';
-        error.statusCode = 404;
-        throw error;
-      }
+    if (!companyId || !botInstanceId) {
+      const error = new Error('Bot instance target is required for administrative container control');
+      error.code = 'BOT_INSTANCE_REQUIRED';
+      error.statusCode = 409;
+      throw error;
+    }
 
-      if (!instance.enabled) {
-        const error = new Error(`Bot instance ${botInstanceId} is disabled and cannot perform administrative control action`);
-        error.code = 'BOT_INSTANCE_DISABLED';
-        error.statusCode = 403;
-        throw error;
-      }
+    const instance = await this.resolveRegistryInstance(companyId, botInstanceId);
+    if (!instance) {
+      const error = new Error(`Bot instance not found for company ${companyId} and instance ${botInstanceId}`);
+      error.code = 'BOT_INSTANCE_NOT_FOUND';
+      error.statusCode = 404;
+      throw error;
+    }
+
+    if (!instance.enabled) {
+      const error = new Error(`Bot instance ${botInstanceId} is disabled and cannot perform administrative control action`);
+      error.code = 'BOT_INSTANCE_DISABLED';
+      error.statusCode = 403;
+      throw error;
     }
 
     const container = await this.resolveContainer(companyId, botInstanceId);
