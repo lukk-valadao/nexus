@@ -46,7 +46,7 @@ export function Sidebar() {
   return (
     <aside className="w-80 bg-[#0A0A0A] border-r border-[#262626] h-screen sticky top-0 flex flex-col transition-all duration-300">
       <div className="p-4 flex items-center justify-center gap-3">
-        <img src={logo} alt="Whatabotz" className="h-[250px] w-[250px] drop-shadow-md object-contain" />
+        <img src={logo} alt="Nexus" className="h-[250px] w-[250px] drop-shadow-md object-contain" />
       </div>
 
       <nav className="flex-1 px-4 mt-6 space-y-2">
@@ -75,14 +75,14 @@ export function Sidebar() {
 
       <div className="mt-auto p-4 space-y-4">
       {/* Card do Usuário Logado */}
-      {getCurrentUser() && (
+      {currentUser && (
         <div className="p-4 bg-[#121212] rounded-2xl border border-[#262626] flex items-center gap-3">
           <div className="w-10 h-10 rounded-full bg-emerald-500/20 flex items-center justify-center border border-emerald-500/30">
             <User className="w-5 h-5 text-emerald-400" />
           </div>
           <div className="flex-1 min-w-0">
-            <p className="text-xs font-black text-white truncate uppercase tracking-tighter">{getCurrentUser().name}</p>
-            <p className="text-[9px] text-neutral-400 uppercase font-bold tracking-widest">{getCurrentUser().role}</p>
+            <p className="text-xs font-black text-white truncate uppercase tracking-tighter">{currentUser.name}</p>
+            <p className="text-[9px] text-neutral-400 uppercase font-bold tracking-widest">{currentUser.role}</p>
           </div>
         </div>
       )}
@@ -96,7 +96,7 @@ export function Sidebar() {
       </button>
 
       <div className="text-xs text-neutral-400 text-center pt-2">
-        Whatabotz v2.3.9
+        Nexus v2.3.9
       </div>
     </div>
     </aside>

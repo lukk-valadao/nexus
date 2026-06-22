@@ -41,7 +41,7 @@ export default function Login() {
               <Lock className="w-10 h-10 text-primary" />
             </div>
             <div>
-              <h1 className="text-3xl font-black text-white uppercase tracking-tighter italic">Whatabotz <span className="text-primary">Admin</span></h1>
+              <h1 className="text-3xl font-black text-white uppercase tracking-tighter italic">Nexus <span className="text-primary">Admin</span></h1>
               <p className="text-textMuted text-xs font-bold uppercase tracking-widest mt-1">Acesso Restrito ao Sistema</p>
             </div>
           </header>
@@ -103,7 +103,7 @@ export default function Login() {
           </form>
 
           <footer className="pt-4 text-center">
-            <p className="text-[10px] text-textMuted font-bold uppercase tracking-[0.2em]">Whatabotz Modular v2.3.9</p>
+            <p className="text-[10px] text-textMuted font-bold uppercase tracking-[0.2em]">Nexus Modular v2.3.9</p>
             <div className="mt-4 flex items-center justify-center gap-3 text-[10px] font-bold uppercase tracking-[0.2em] text-neutral-500">
               <Link to="/" className="hover:text-white transition-colors">Landing</Link>
               <span className="text-neutral-700">•</span>

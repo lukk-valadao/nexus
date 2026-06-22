@@ -64,6 +64,8 @@ services:
       - nexus_net
 
   bot:
+    profiles:
+      - disabled
     build:
       context: ./bot
       dockerfile: Dockerfile
