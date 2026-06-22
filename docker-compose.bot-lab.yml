@@ -85,6 +85,50 @@ services:
     networks:
       - nexus_net
 
+  bot_tenant_c:
+    build:
+      context: ./bot
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    env_file:
+      - .env.bot
+    environment:
+      - COMPANY_ID=33333333-3333-4333-8333-333333333333
+      - BOT_INSTANCE_ID=tenant-c
+      - BOT_SESSION_PATH=/app/.sessions/tenant-c
+      - BOT_INTERNAL_PORT=3012
+      - BOT_INTERNAL_HOST=bot_tenant_c
+      - INTERNAL_API_KEY=${INTERNAL_API_KEY:-dev-admin-key}
+      - API_BASE_URL=${API_BASE_URL:-http://api:3001}
+    labels:
+      - "nexus.company_id=33333333-3333-4333-8333-333333333333"
+      - "nexus.bot_instance_id=tenant-c"
+    volumes:
+      - bot_sessions_tenant_c:/app/.sessions
+      - /etc/machine-id:/etc/machine-id:ro
+      - /etc/machine-id:/var/lib/dbus/machine-id:ro
+      - ./bot/config:/app/config
+      - ./bot/assets:/app/assets
+      - ./bot/src:/app/src
+      - ./bot/index.js:/app/index.js
+      - ./bot/license.jwt:/app/license.jwt
+      - ./keygen:/app/keygen
+      - ./packages:/packages:ro
+    depends_on:
+      db:
+        condition: service_healthy
+      api:
+        condition: service_started
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3012/health >/dev/null 2>&1 || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 45s
+    networks:
+      - nexus_net
+
 volumes:
   bot_sessions_tenant_a:
   bot_sessions_tenant_b:
+  bot_sessions_tenant_c:

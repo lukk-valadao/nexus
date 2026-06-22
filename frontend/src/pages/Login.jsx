@@ -1,6 +1,7 @@
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { Lock, User, AlertCircle, RefreshCw } from 'lucide-react';
-import { login } from '../api';
+import { DASHBOARD_HOME, login } from '../api';
 
 export default function Login() {
   const [identifier, setIdentifier] = useState('');
@@ -20,8 +21,7 @@ export default function Login() {
 
     try {
       await login(identifier, password);
-      // Redireciona para o dashboard
-      window.location.href = '/';
+      window.location.href = DASHBOARD_HOME;
     } catch (err) {
       setError(err.message);
       setLoading(false);
@@ -104,6 +104,11 @@ export default function Login() {
 
           <footer className="pt-4 text-center">
             <p className="text-[10px] text-textMuted font-bold uppercase tracking-[0.2em]">Whatabotz Modular v2.3.9</p>
+            <div className="mt-4 flex items-center justify-center gap-3 text-[10px] font-bold uppercase tracking-[0.2em] text-neutral-500">
+              <Link to="/" className="hover:text-white transition-colors">Landing</Link>
+              <span className="text-neutral-700">•</span>
+              <Link to="/signup" className="hover:text-primary transition-colors">Criar Conta</Link>
+            </div>
           </footer>
         </div>
       </div>

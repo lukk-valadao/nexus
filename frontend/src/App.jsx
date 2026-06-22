@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Routes, Route, useLocation, useNavigate } from 'react-router-dom';
+import { Navigate, Outlet, Route, Routes, useLocation, useNavigate, useOutletContext } from 'react-router-dom';
 import { Shield } from 'lucide-react';
 import { Sidebar } from './components/Sidebar';
 import Dashboard from './pages/Dashboard';
@@ -13,7 +13,9 @@ import Gallery from './pages/Gallery';
 import Login from './pages/Login';
 import ShadowSec from './pages/ShadowSec';
 import SoundNotification from './components/SoundNotification';
-import { getCurrentUser } from './api';
+import LandingPage from './pages/LandingPage';
+import Signup from './pages/Signup';
+import { DASHBOARD_HOME, getCurrentUser } from './api';
 
 function ShadowSecGuard({ unlocked, onRequireAccess, children }) {
   useEffect(() => {
@@ -34,11 +36,9 @@ function ShadowSecGuard({ unlocked, onRequireAccess, children }) {
   return children;
 }
 
-export default function App() {
-  const user = getCurrentUser();
+function AppShell() {
   const location = useLocation();
   const navigate = useNavigate();
-  const isLoginPage = window.location.pathname === '/login';
   const [shadowSecUnlocked, setShadowSecUnlocked] = useState(false);
   const [showShadowSecModal, setShowShadowSecModal] = useState(false);
 
@@ -55,82 +55,54 @@ export default function App() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [showShadowSecModal]);
 
-  if (!user && !isLoginPage) {
-    window.location.href = '/login';
-    return null;
-  }
-
-  if (isLoginPage) {
-    return <Login />;
-  }
-
   const openShadowSecModal = () => {
     setShowShadowSecModal(true);
   };
 
   const closeShadowSecModal = () => {
     setShowShadowSecModal(false);
-    if (location.pathname === '/shadowsec' && !shadowSecUnlocked) {
-      navigate('/', { replace: true });
+    if (location.pathname === '/app/shadowsec' && !shadowSecUnlocked) {
+      navigate(DASHBOARD_HOME, { replace: true });
     }
   };
 
   const handleShadowSecUnlock = (event) => {
     event.preventDefault();
-
     setShadowSecUnlocked(true);
     setShowShadowSecModal(false);
-    navigate('/shadowsec');
+    navigate('/app/shadowsec');
   };
 
   return (
     <div className="flex min-h-screen bg-black">
       <SoundNotification />
       <Sidebar />
-      <main className="flex-1 p-8 overflow-y-auto">
+      <main className="flex-1 overflow-y-auto p-8">
         <div className="mb-6 flex justify-end">
           <button
             type="button"
             onClick={openShadowSecModal}
             title="Area de Seguranca"
-            className="inline-flex items-center justify-center p-2.5 rounded-xl border border-[#262626] bg-[#111111] text-neutral-300 hover:text-emerald-400 hover:border-emerald-500/40 transition-all duration-200"
+            className="inline-flex items-center justify-center rounded-xl border border-[#262626] bg-[#111111] p-2.5 text-neutral-300 transition-all duration-200 hover:border-emerald-500/40 hover:text-emerald-400"
           >
-            <Shield className="w-5 h-5" />
+            <Shield className="h-5 w-5" />
           </button>
         </div>
-        <Routes>
-          <Route path="/" element={<Dashboard />} />
-          <Route path="/appointments" element={<Appointments />} />
-          <Route path="/finance" element={<Finance />} />
-          <Route path="/leads" element={<Leads />} />
-          <Route path="/flows" element={<Flows />} />
-          <Route path="/settings" element={<Settings />} />
-          <Route path="/database" element={<Database />} />
-          <Route path="/gallery" element={<Gallery />} />
-          <Route
-            path="/shadowsec"
-            element={(
-              <ShadowSecGuard unlocked={shadowSecUnlocked} onRequireAccess={openShadowSecModal}>
-                <ShadowSec />
-              </ShadowSecGuard>
-            )}
-          />
-          <Route path="/login" element={<Login />} />
-        </Routes>
+        <Outlet context={{ shadowSecUnlocked, openShadowSecModal }} />
       </main>
 
       {showShadowSecModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm">
-          <div className="w-full max-w-md rounded-3xl border border-[#262626] bg-[#111111] p-6 shadow-2xl space-y-5">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-md space-y-5 rounded-3xl border border-[#262626] bg-[#111111] p-6 shadow-2xl">
             <div className="flex items-start justify-between">
               <div>
-                <p className="text-[10px] text-neutral-400 uppercase tracking-[0.2em] font-black">Area restrita de seguranca</p>
-                <h3 className="text-lg font-bold text-white mt-1">Acesso ao ShadowSec</h3>
+                <p className="text-[10px] font-black uppercase tracking-[0.2em] text-neutral-400">Area restrita de seguranca</p>
+                <h3 className="mt-1 text-lg font-bold text-white">Acesso ao ShadowSec</h3>
               </div>
               <button
                 type="button"
                 onClick={closeShadowSecModal}
-                className="text-neutral-400 hover:text-white text-xl leading-none px-2"
+                className="px-2 text-xl leading-none text-neutral-400 hover:text-white"
                 aria-label="Fechar"
               >
                 x
@@ -138,7 +110,7 @@ export default function App() {
             </div>
 
             <form onSubmit={handleShadowSecUnlock} className="space-y-4">
-              <p className="text-sm text-neutral-300 leading-relaxed">
+              <p className="text-sm leading-relaxed text-neutral-300">
                 O acesso ao ShadowSec agora reutiliza a sua sessao autenticada do painel e nao depende mais de senha embutida no frontend.
               </p>
 
@@ -146,13 +118,13 @@ export default function App() {
                 <button
                   type="button"
                   onClick={closeShadowSecModal}
-                  className="px-4 py-2 rounded-xl border border-[#303030] text-neutral-300 hover:text-white hover:border-neutral-500 transition"
+                  className="rounded-xl border border-[#303030] px-4 py-2 text-neutral-300 transition hover:border-neutral-500 hover:text-white"
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 rounded-xl bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/30 transition"
+                  className="rounded-xl border border-emerald-500/40 bg-emerald-500/20 px-4 py-2 text-emerald-300 transition hover:bg-emerald-500/30"
                 >
                   Continuar
                 </button>
@@ -162,5 +134,68 @@ export default function App() {
         </div>
       )}
     </div>
+  );
+}
+
+function AppShadowSecRoute() {
+  const { shadowSecUnlocked, openShadowSecModal } = useOutletContext();
+
+  return (
+    <ShadowSecGuard unlocked={shadowSecUnlocked} onRequireAccess={openShadowSecModal}>
+      <ShadowSec />
+    </ShadowSecGuard>
+  );
+}
+
+function LegacyAppRedirect({ to }) {
+  const user = getCurrentUser();
+  return <Navigate to={user ? to : '/login'} replace />;
+}
+
+export default function App() {
+  const user = getCurrentUser();
+
+  return (
+    <Routes>
+      <Route path="/" element={user ? <Navigate to={DASHBOARD_HOME} replace /> : <LandingPage />} />
+      <Route path="/login" element={user ? <Navigate to={DASHBOARD_HOME} replace /> : <Login />} />
+      <Route path="/signup" element={user ? <Navigate to={DASHBOARD_HOME} replace /> : <Signup />} />
+      <Route path="/app" element={user ? <AppShell /> : <Navigate to="/login" replace />}>
+        <Route index element={<Dashboard />} />
+        <Route path="dashboard" element={<Navigate to={DASHBOARD_HOME} replace />} />
+        <Route path="appointments" element={<Appointments />} />
+        <Route path="finance" element={<Finance />} />
+        <Route path="financial" element={<Navigate to="/app/finance" replace />} />
+        <Route path="reports" element={<Navigate to="/app/finance" replace />} />
+        <Route path="leads" element={<Leads />} />
+        <Route path="customers" element={<Navigate to="/app/leads" replace />} />
+        <Route path="flows" element={<Flows />} />
+        <Route path="settings" element={<Settings />} />
+        <Route path="professionals" element={<Navigate to="/app/settings" replace />} />
+        <Route path="services" element={<Navigate to="/app/settings" replace />} />
+        <Route path="products" element={<Navigate to="/app/settings" replace />} />
+        <Route path="database" element={<Database />} />
+        <Route path="gallery" element={<Gallery />} />
+        <Route path="shadowsec" element={<AppShadowSecRoute />} />
+        <Route path="*" element={<Navigate to={DASHBOARD_HOME} replace />} />
+      </Route>
+
+      <Route path="/dashboard" element={<LegacyAppRedirect to={DASHBOARD_HOME} />} />
+      <Route path="/appointments" element={<LegacyAppRedirect to="/app/appointments" />} />
+      <Route path="/finance" element={<LegacyAppRedirect to="/app/finance" />} />
+      <Route path="/financial" element={<LegacyAppRedirect to="/app/finance" />} />
+      <Route path="/reports" element={<LegacyAppRedirect to="/app/finance" />} />
+      <Route path="/leads" element={<LegacyAppRedirect to="/app/leads" />} />
+      <Route path="/customers" element={<LegacyAppRedirect to="/app/leads" />} />
+      <Route path="/flows" element={<LegacyAppRedirect to="/app/flows" />} />
+      <Route path="/settings" element={<LegacyAppRedirect to="/app/settings" />} />
+      <Route path="/professionals" element={<LegacyAppRedirect to="/app/settings" />} />
+      <Route path="/services" element={<LegacyAppRedirect to="/app/settings" />} />
+      <Route path="/products" element={<LegacyAppRedirect to="/app/settings" />} />
+      <Route path="/database" element={<LegacyAppRedirect to="/app/database" />} />
+      <Route path="/gallery" element={<LegacyAppRedirect to="/app/gallery" />} />
+      <Route path="/shadowsec" element={<LegacyAppRedirect to="/app/shadowsec" />} />
+      <Route path="*" element={<Navigate to={user ? DASHBOARD_HOME : '/'} replace />} />
+    </Routes>
   );
 }

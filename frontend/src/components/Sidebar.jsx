@@ -30,15 +30,15 @@ export function Sidebar() {
   }, []);
 
   const links = [
-    { to: '/', icon: LayoutDashboard, label: 'Visão Geral' },
-    { to: '/appointments', icon: Calendar, label: 'Agendamentos' },
-    { to: '/finance', icon: DollarSign, label: 'Financeiro' },
-    { to: '/leads', icon: Users, label: 'Mensagens' },
+    { to: '/app', icon: LayoutDashboard, label: 'Visão Geral' },
+    { to: '/app/appointments', icon: Calendar, label: 'Agendamentos' },
+    { to: '/app/finance', icon: DollarSign, label: 'Financeiro' },
+    { to: '/app/leads', icon: Users, label: 'Mensagens' },
 
-    { to: '/flows', icon: MessageSquareText, label: 'Fluxos & Respostas' },
-    { to: '/database', icon: Database, label: 'Banco de Dados', locked: true },
-    { to: '/gallery', icon: Image, label: 'Galeria de Cortes' },
-    { to: '/settings', icon: Settings, label: 'Configurações' },
+    { to: '/app/flows', icon: MessageSquareText, label: 'Fluxos & Respostas' },
+    { to: '/app/database', icon: Database, label: 'Banco de Dados', locked: true },
+    { to: '/app/gallery', icon: Image, label: 'Galeria de Cortes' },
+    { to: '/app/settings', icon: Settings, label: 'Configurações' },
   ];
 
   return (
@@ -52,6 +52,7 @@ export function Sidebar() {
           <NavLink
             key={link.to}
             to={link.to}
+            end={link.to === '/app'}
             className={({ isActive }) =>
               cx(
                 "flex items-center gap-3 px-4 py-3 rounded-lg font-medium transition-all duration-200",

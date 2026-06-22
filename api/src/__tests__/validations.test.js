@@ -2,6 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const {
   authLoginSchema,
+  companyRegistrationRequestSchema,
   dbRowBodySchema,
   exportRecipientSchema,
   appointmentStatusSchema,
@@ -12,6 +13,25 @@ const {
 test('authLoginSchema accepts valid credentials payload', () => {
   const result = authLoginSchema.parse({ login: 'admin@example.com', password: 'secret123' });
   assert.equal(result.login, 'admin@example.com');
+});
+
+test('companyRegistrationRequestSchema accepts minimal valid payload', () => {
+  const result = companyRegistrationRequestSchema.parse({
+    companyName: 'Nexus Labs',
+    contactName: 'Luciano',
+    contactEmail: 'luciano@example.com',
+  });
+
+  assert.equal(result.companyName, 'Nexus Labs');
+  assert.equal(result.contactEmail, 'luciano@example.com');
+});
+
+test('companyRegistrationRequestSchema rejects invalid email', () => {
+  assert.throws(() => companyRegistrationRequestSchema.parse({
+    companyName: 'Nexus Labs',
+    contactName: 'Luciano',
+    contactEmail: 'nao-e-email',
+  }));
 });
 
 test('authLoginSchema rejects missing password', () => {

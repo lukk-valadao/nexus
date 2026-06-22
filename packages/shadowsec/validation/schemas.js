@@ -41,6 +41,16 @@ const authLoginSchema = z.object({
   password: z.string().min(1),
 });
 
+const companyRegistrationRequestSchema = z.object({
+  companyName: safeString(160),
+  contactName: safeString(160),
+  contactEmail: z.string().email().max(160),
+  contactPhone: optionalSafeString(40),
+  whatsappNumber: optionalSafeString(40),
+  requestedPlan: optionalSafeString(80),
+  notes: optionalSafeString(4000),
+});
+
 const tokenRefreshSchema = z.object({
   token: z.string().min(20).max(4096),
 });
@@ -251,6 +261,7 @@ module.exports = {
 
   // Mutation schemas
   authLoginSchema,
+  companyRegistrationRequestSchema,
   tokenRefreshSchema,
   internalNotifySchema,
   appointmentStatusSchema,

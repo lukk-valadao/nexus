@@ -1,4 +1,5 @@
 export const API_URL = window.location.origin;
+export const DASHBOARD_HOME = '/app';
 
 const storage = window.sessionStorage;
 const legacyToken = localStorage.getItem('whatabotz_token');
@@ -51,6 +52,30 @@ export const login = async (loginIdentifier, password) => {
     const error = await response.json();
     throw new Error(error.error || 'Falha no login');
   }
+};
+
+export const fetchPublicEntry = async () => {
+  const response = await fetch(`${API_URL}/api/public/platform-entry`);
+  if (!response.ok) {
+    throw new Error('Falha ao carregar a camada pública do produto.');
+  }
+
+  return response.json();
+};
+
+export const submitSignupRequest = async (payload) => {
+  const response = await fetch(`${API_URL}/api/public/signup`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(data.error || 'Falha ao enviar solicitação de cadastro');
+  }
+
+  return data;
 };
 
 export const logout = () => {

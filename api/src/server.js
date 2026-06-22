@@ -24,6 +24,7 @@ const {
 } = require('./middleware/tenantContext');
 const {
     authLoginSchema,
+    companyRegistrationRequestSchema,
     internalNotifySchema,
     appointmentStatusSchema,
     appointmentRescheduleSchema,
@@ -183,6 +184,45 @@ function noStoreMiddleware(req, res, next) {
 }
 
 app.use(['/api/security', '/api/shadowsec', '/api/events/stream'], noStoreMiddleware);
+
+
+function slugifyRegistrationCompanyName(value) {
+    return String(value || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 160);
+}
+
+function normalizeRegistrationRequest(row) {
+    if (!row) return null;
+
+    return {
+        id: row.id,
+        companyName: row.company_name,
+        companySlug: row.company_slug,
+        contactName: row.contact_name,
+        contactEmail: row.contact_email,
+        contactPhone: row.contact_phone,
+        whatsappNumber: row.whatsapp_number,
+        requestedPlan: row.requested_plan,
+        status: row.status,
+        notes: row.notes,
+        metadata: row.metadata || {},
+        reviewedBy: row.reviewed_by || null,
+        reviewedAt: row.reviewed_at || null,
+        reviewNotes: row.review_notes || null,
+        approvedBy: row.approved_by || null,
+        approvedAt: row.approved_at || null,
+        rejectedBy: row.rejected_by || null,
+        rejectedAt: row.rejected_at || null,
+        rejectionReason: row.rejection_reason || null,
+        createdAt: row.created_at,
+        updatedAt: row.updated_at,
+    };
+}
 
 
 async function ensureLegacyTables() {
@@ -1057,6 +1097,125 @@ const authMiddleware = createTenantAuthMiddleware({
 });
 
 // === ROTAS PÚBLICAS (SEM AUTH) ===
+// === ROTAS PÚBLICAS (SEM AUTH) ===
+app.get('/api/public/platform-entry', (req, res) => {
+    res.json({
+        product: {
+            name: 'Nexus',
+            headline: 'AI-Powered WhatsApp Business Automation Platform',
+            phase: '8.5',
+        },
+        onboarding: {
+            signupEnabled: true,
+            provisioningMode: 'manual_review',
+            automationEnabled: false,
+            registrationStates: ['pending_activation', 'approved', 'rejected'],
+        },
+        validationLab: {
+            tenantTargets: ['tenant-a', 'tenant-b', 'tenant-c'],
+            observationMode: 'controlled',
+        },
+    });
+});
+
+app.post('/api/public/signup', validateBody(companyRegistrationRequestSchema), async (req, res) => {
+    const {
+        companyName,
+        contactName,
+        contactEmail,
+        contactPhone,
+        whatsappNumber,
+        requestedPlan,
+        notes,
+    } = req.body;
+
+    const companySlug = slugifyRegistrationCompanyName(companyName);
+    if (!companySlug) {
+        return res.status(400).json({
+            error: 'Não foi possível gerar um identificador válido para a empresa.',
+            code: 'INVALID_COMPANY_SLUG',
+        });
+    }
+
+    try {
+        const duplicate = await pool.query(
+            `SELECT *
+               FROM company_registration_requests
+              WHERE status IN ('pending_activation', 'approved')
+                AND (
+                  lower(contact_email) = lower($1)
+                  OR company_slug = $2
+                )
+              ORDER BY created_at DESC
+              LIMIT 1`,
+            [contactEmail, companySlug]
+        );
+
+        if (duplicate.rowCount > 0) {
+            const existing = normalizeRegistrationRequest(duplicate.rows[0]);
+            return res.status(409).json({
+                error: 'Já existe uma solicitação ativa para este e-mail ou identificador de empresa.',
+                code: 'REGISTRATION_REQUEST_ALREADY_EXISTS',
+                request: existing,
+            });
+        }
+
+        const requestId = crypto.randomUUID();
+        const metadata = {
+            source: 'public_signup',
+            entryLayer: 'phase_8_5',
+            requestedAt: new Date().toISOString(),
+        };
+
+        const insertRes = await pool.query(
+            `INSERT INTO company_registration_requests (
+                id,
+                company_name,
+                company_slug,
+                contact_name,
+                contact_email,
+                contact_phone,
+                whatsapp_number,
+                requested_plan,
+                status,
+                notes,
+                metadata
+            ) VALUES (
+                $1, $2, $3, $4, $5, $6, $7, $8, 'pending_activation', $9, $10::jsonb
+            )
+            RETURNING *`,
+            [
+                requestId,
+                companyName,
+                companySlug,
+                contactName,
+                contactEmail,
+                contactPhone || null,
+                whatsappNumber || null,
+                requestedPlan || 'manual_review',
+                notes || null,
+                JSON.stringify(metadata),
+            ]
+        );
+
+        return res.status(201).json({
+            success: true,
+            request: normalizeRegistrationRequest(insertRes.rows[0]),
+            nextStep: 'Solicitação registrada com status pending_activation. O provisionamento continua manual nesta fase.',
+        });
+    } catch (err) {
+        if (err.code === '23505') {
+            return res.status(409).json({
+                error: 'Já existe uma solicitação ativa com este e-mail ou empresa.',
+                code: 'REGISTRATION_REQUEST_ALREADY_EXISTS',
+            });
+        }
+
+        console.error('[PUBLIC SIGNUP] Failed to create registration request:', err.message);
+        return res.status(500).json({ error: 'Erro interno ao criar solicitação de cadastro.' });
+    }
+});
+
 app.post('/api/auth/login', validateBody(authLoginSchema), async (req, res) => {
     const { login, password } = req.body;
 
