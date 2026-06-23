@@ -1,0 +1,57 @@
+name: Deploy Production
+
+on:
+  push:
+    branches:
+      - production
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    name: Deploy to Production VPS
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup SSH key
+        env:
+          NEXUS_DEPLOY_KEY: ${{ secrets.NEXUS_DEPLOY_KEY }}
+        run: |
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$NEXUS_DEPLOY_KEY" > ~/.ssh/nexus_deploy_key
+          chmod 600 ~/.ssh/nexus_deploy_key
+
+      - name: Add deploy host to known_hosts
+        env:
+          NEXUS_DEPLOY_HOST: ${{ secrets.NEXUS_DEPLOY_HOST }}
+        run: |
+          ssh-keyscan -H "$NEXUS_DEPLOY_HOST" >> ~/.ssh/known_hosts
+
+      - name: Deploy Nexus on VPS
+        env:
+          NEXUS_DEPLOY_HOST: ${{ secrets.NEXUS_DEPLOY_HOST }}
+          NEXUS_DEPLOY_PATH: ${{ secrets.NEXUS_DEPLOY_PATH }}
+          NEXUS_DEPLOY_USER: ${{ secrets.NEXUS_DEPLOY_USER }}
+        run: |
+          ssh -i ~/.ssh/nexus_deploy_key "$NEXUS_DEPLOY_USER@$NEXUS_DEPLOY_HOST" <<EOF
+          set -euo pipefail
+
+          cd "$NEXUS_DEPLOY_PATH"
+
+          test -d .git
+          test -f PROJECT_IDENTITY.md
+          grep -q 'github.com/lukk-valadao/nexus' PROJECT_IDENTITY.md
+
+          git fetch origin
+          git checkout production
+          git reset --hard origin/production
+
+          docker compose build
+          docker compose up -d
+          docker compose exec -T api npm run migrate:up
+
+          curl -f http://localhost:8101/health
+          curl -f http://localhost:8100/login
+          EOF
