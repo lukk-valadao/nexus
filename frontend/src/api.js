@@ -1,4 +1,40 @@
-export const API_URL = window.location.origin;
+const normalizeApiBaseUrl = () => {
+  const configured = (import.meta.env.VITE_API_URL || '').trim();
+
+  if (!configured) {
+    return window.location.origin;
+  }
+
+  const withoutTrailingSlash = configured.replace(/\/+$/, '');
+  const withoutApiSuffix = withoutTrailingSlash.replace(/\/api$/, '');
+
+  if (/^https?:\/\//i.test(withoutApiSuffix)) {
+    return withoutApiSuffix;
+  }
+
+  if (withoutApiSuffix === '') {
+    return window.location.origin;
+  }
+
+  return `${window.location.origin}${withoutApiSuffix.startsWith('/') ? '' : '/'}${withoutApiSuffix}`;
+};
+
+const readResponseData = async (response) => {
+  const contentType = response.headers.get('content-type') || '';
+
+  if (contentType.includes('application/json')) {
+    return response.json();
+  }
+
+  const text = await response.text();
+  const snippet = text.slice(0, 120).replace(/\s+/g, ' ').trim();
+  const error = new Error(`Resposta inesperada do servidor (${response.status} ${response.statusText})`);
+  error.responseText = snippet;
+  error.responseContentType = contentType || 'unknown';
+  throw error;
+};
+
+export const API_URL = normalizeApiBaseUrl();
 export const DASHBOARD_HOME = '/app';
 
 const storage = window.sessionStorage;
@@ -44,12 +80,12 @@ export const login = async (loginIdentifier, password) => {
   });
 
   if (response.ok) {
-    const data = await response.json();
+    const data = await readResponseData(response);
     storage.setItem('whatabotz_token', data.token);
     storage.setItem('whatabotz_user', JSON.stringify(data.user));
     return data;
   } else {
-    const error = await response.json();
+    const error = await readResponseData(response);
     throw new Error(error.error || 'Falha no login');
   }
 };
@@ -60,7 +96,7 @@ export const fetchPublicEntry = async () => {
     throw new Error('Falha ao carregar a camada pública do produto.');
   }
 
-  return response.json();
+  return readResponseData(response);
 };
 
 export const submitSignupRequest = async (payload) => {
@@ -70,7 +106,13 @@ export const submitSignupRequest = async (payload) => {
     body: JSON.stringify(payload),
   });
 
-  const data = await response.json().catch(() => ({}));
+  const data = await readResponseData(response).catch((error) => {
+    if (error.responseText || error.responseContentType) {
+      throw error;
+    }
+
+    return {};
+  });
   if (!response.ok) {
     throw new Error(data.error || 'Falha ao enviar solicitação de cadastro');
   }
