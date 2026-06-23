@@ -13,9 +13,30 @@ jobs:
   api-tests:
     name: API Tests
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:15-alpine
+        env:
+          POSTGRES_USER: test
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: testdb
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U test -d testdb"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
     defaults:
       run:
         working-directory: api
+    env:
+      JWT_SECRET: test-secret-with-at-least-32-characters
+      DB_PASSWORD: test
+      DB_USER: test
+      DB_NAME: testdb
+      DB_HOST: 127.0.0.1
+      DB_PORT: 5432
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -59,9 +80,33 @@ jobs:
   bot-tests:
     name: Bot Tests
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:15-alpine
+        env:
+          POSTGRES_USER: test
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: testdb
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U test -d testdb"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
     defaults:
       run:
         working-directory: bot
+    env:
+      COMPANY_ID: 11111111-1111-4111-8111-111111111111
+      BOT_DEFAULT_COMPANY_ID: 11111111-1111-4111-8111-111111111111
+      BOT_INSTANCE_ID: bot-instance-test
+      API_BASE_URL: http://api:3001
+      DB_PASSWORD: test
+      DB_USER: test
+      DB_NAME: testdb
+      DB_HOST: 127.0.0.1
+      DB_PORT: 5432
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -77,7 +122,7 @@ jobs:
         run: npm ci
 
       - name: Run bot tests
-        run: npm test
+        run: node --test src/__tests__/*.test.js
 
   docker-compose-validation:
     name: Docker Compose Validation
