@@ -131,6 +131,58 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Create temporary compose env files
+        run: |
+          cat <<'EOF' > .env
+          HOST_PORT_DB=5433
+          HOST_PORT_API=8001
+          HOST_PORT_FRONTEND=8000
+          HOST_PORT_REDIS=6379
+          VITE_API_URL=/api
+          EOF
+
+          cat <<'EOF' > .env.db
+          POSTGRES_DB=nexus_test
+          POSTGRES_USER=nexus
+          POSTGRES_PASSWORD=nexus-test-password
+          EOF
+
+          cat <<'EOF' > .env.api
+          NODE_ENV=test
+          PORT=3001
+          JWT_SECRET=test-secret-with-at-least-32-characters
+          DB_HOST=db
+          DB_PORT=5432
+          DB_NAME=nexus_test
+          DB_USER=nexus
+          DB_PASSWORD=nexus-test-password
+          DATABASE_URL=postgresql://nexus:nexus-test-password@db:5432/nexus_test
+          DATABASE_READ_URL=postgresql://nexus:nexus-test-password@db:5432/nexus_test
+          DATABASE_WRITE_URL=postgresql://nexus:nexus-test-password@db:5432/nexus_test
+          REDIS_HOST=redis
+          REDIS_PORT=6379
+          FRONTEND_URL=http://localhost:8000
+          EOF
+
+          cat <<'EOF' > .env.bot
+          COMPANY_ID=11111111-1111-4111-8111-111111111111
+          BOT_INSTANCE_ID=bot-instance-test
+          BOT_SESSION_PATH=/app/.sessions/bot-instance-test
+          BOT_INTERNAL_PORT=3010
+          BOT_DEFAULT_COMPANY_ID=11111111-1111-4111-8111-111111111111
+          API_BASE_URL=http://api:3001
+          INTERNAL_API_KEY=dev-admin-key
+          DB_HOST=db
+          DB_PORT=5432
+          DB_NAME=nexus_test
+          DB_USER=nexus
+          DB_PASSWORD=nexus-test-password
+          EOF
+
+          cat <<'EOF' > .env.frontend
+          VITE_API_URL=/api
+          EOF
+
       - name: Validate primary compose file
         run: docker compose -f docker-compose.yml config >/dev/null
 
