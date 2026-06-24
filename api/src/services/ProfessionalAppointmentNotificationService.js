@@ -460,6 +460,19 @@ class ProfessionalAppointmentNotificationService {
     );
   }
 
+  buildRoutingLogContext(payload, extras = {}) {
+    return {
+      companyId: payload?.company_id || null,
+      botInstanceId: extras.botInstanceId || null,
+      internalHost: extras.internalHost || null,
+      internalPort: extras.internalPort || null,
+      routingSource: extras.routingSource || 'unavailable',
+      notificationType: payload?.type || null,
+      appointmentId: payload?.appointment_id || null,
+      requestId: extras.requestId || null,
+    };
+  }
+
   async sendViaBot(payload, options = {}) {
     if (typeof this.fetchImpl !== 'function') {
       throw new Error('fetch_unavailable');
@@ -473,8 +486,8 @@ class ProfessionalAppointmentNotificationService {
     }
 
     let targetUrl;
-    let fallbackUsed = false;
     let resolvedInstance = null;
+    let routingSource = 'unavailable';
 
     if (companyId) {
       try {
@@ -482,40 +495,49 @@ class ProfessionalAppointmentNotificationService {
         
         if (resolvedInstance) {
           if (!resolvedInstance.enabled) {
-            this.logger.error?.('[ROUTING FAILURE] Target bot instance is disabled', {
-              companyId,
+            this.logger.error?.('[ROUTING FAILURE] Target bot instance is disabled', this.buildRoutingLogContext(payload, {
               botInstanceId: resolvedInstance.botInstanceId,
+              internalHost: resolvedInstance.internalHost || null,
+              internalPort: resolvedInstance.internalPort || null,
+              routingSource: 'tenant_registry',
               requestId,
-            });
+            }));
             throw new Error(`bot_instance_disabled:${resolvedInstance.botInstanceId}`);
           }
           if (resolvedInstance.stale) {
             this.logger.error?.('[ROUTING FAILURE] Target bot instance is stale', {
-              companyId,
-              botInstanceId: resolvedInstance.botInstanceId,
-              lastHeartbeatAt: resolvedInstance.lastHeartbeatAt,
-              requestId,
+              ...this.buildRoutingLogContext(payload, {
+                botInstanceId: resolvedInstance.botInstanceId,
+                internalHost: resolvedInstance.internalHost || null,
+                internalPort: resolvedInstance.internalPort || null,
+                routingSource: 'tenant_registry',
+                requestId,
+              }),
+              lastHeartbeatAt: resolvedInstance.lastHeartbeatAt || null,
             });
             throw new Error(`bot_instance_stale:${resolvedInstance.botInstanceId}`);
           }
           if (!resolvedInstance.internalHost || !resolvedInstance.internalPort) {
-            this.logger.error?.('[ROUTING FAILURE] Target bot instance registry has invalid network config', {
-              companyId,
+            this.logger.error?.('[ROUTING FAILURE] Target bot instance registry has invalid network config', this.buildRoutingLogContext(payload, {
               botInstanceId: resolvedInstance.botInstanceId,
-              internalHost: resolvedInstance.internalHost,
-              internalPort: resolvedInstance.internalPort,
+              internalHost: resolvedInstance.internalHost || null,
+              internalPort: resolvedInstance.internalPort || null,
+              routingSource: 'tenant_registry',
               requestId,
-            });
+            }));
             throw new Error(`bot_instance_invalid_network_config:${resolvedInstance.botInstanceId}`);
           }
           targetUrl = `${resolvedInstance.internalBaseUrl}/internal/professional-notifications`;
+          routingSource = 'tenant_registry';
           this.logger.info?.('[ROUTING SUCCESS] Resolved bot instance route dynamically', {
-            companyId,
-            botInstanceId: resolvedInstance.botInstanceId,
-            internalHost: resolvedInstance.internalHost,
-            internalPort: resolvedInstance.internalPort,
+            ...this.buildRoutingLogContext(payload, {
+              botInstanceId: resolvedInstance.botInstanceId,
+              internalHost: resolvedInstance.internalHost,
+              internalPort: resolvedInstance.internalPort,
+              routingSource,
+              requestId,
+            }),
             targetUrl,
-            requestId,
           });
         }
       } catch (err) {
@@ -523,31 +545,62 @@ class ProfessionalAppointmentNotificationService {
           throw err;
         }
         this.logger.error?.('[ROUTING FAILURE] Discovery error during professional notification resolution', {
-          companyId,
+          ...this.buildRoutingLogContext(payload, {
+            routingSource: 'unavailable',
+            requestId,
+          }),
           error: err.message,
-          requestId,
         });
       }
     }
 
     if (!targetUrl) {
-      // Transitional legacy fallback: kept only while tenants without registry entries
-      // are still being mapped away from the old single-bot notification flow.
-      const fallbackUrl = this.env.BOT_INTERNAL_URL || (this.env.ALLOW_LEGACY_BOT_FALLBACK !== 'false' ? 'http://bot:3010/internal/professional-notifications' : null);
-      if (fallbackUrl) {
-        targetUrl = fallbackUrl;
-        fallbackUsed = true;
-        this.logger.warn?.('[ROUTING FALLBACK] No bot instance registered for company. Using legacy fallback', {
-          companyId,
+      const envFallbackUrl = this.env.BOT_INTERNAL_URL || null;
+      const legacyFallbackAllowed = this.env.ALLOW_LEGACY_BOT_FALLBACK !== 'false';
+      const defaultFallbackUrl = legacyFallbackAllowed
+        ? 'http://bot:3010/internal/professional-notifications'
+        : null;
+
+      if (envFallbackUrl) {
+        targetUrl = envFallbackUrl;
+        routingSource = 'legacy_env';
+        this.logger.warn?.('[ROUTING FALLBACK] No bot instance registered for company. Using BOT_INTERNAL_URL legacy fallback', {
+          ...this.buildRoutingLogContext(payload, {
+            routingSource,
+            requestId,
+          }),
           targetUrl,
-          requestId,
+        });
+      } else if (defaultFallbackUrl) {
+        targetUrl = defaultFallbackUrl;
+        routingSource = 'legacy_default';
+        this.logger.warn?.('[ROUTING FALLBACK] No bot instance registered for company. Using hardcoded legacy fallback', {
+          ...this.buildRoutingLogContext(payload, {
+            routingSource,
+            requestId,
+          }),
+          targetUrl,
         });
       } else {
-        this.logger.error?.('[ROUTING FAILURE] No bot instance registered and no fallback configured', {
-          companyId,
+        this.logger.error?.('[ROUTING FAILURE] Legacy fallback disabled and no tenant-aware bot instance is available', this.buildRoutingLogContext(payload, {
+          routingSource: 'unavailable',
           requestId,
-        });
+        }));
+        this.logger.info?.('[ROUTING CONTROL] Hardcoded legacy fallback suppressed by ALLOW_LEGACY_BOT_FALLBACK=false', this.buildRoutingLogContext(payload, {
+          routingSource: 'unavailable',
+          requestId,
+        }));
         throw new Error('no_bot_instance_registered');
+      }
+
+      if (!envFallbackUrl && routingSource === 'legacy_default') {
+        this.logger.warn?.('[ROUTING FALLBACK] BOT_INTERNAL_URL is unset. Falling back to hardcoded legacy endpoint', {
+          ...this.buildRoutingLogContext(payload, {
+            routingSource,
+            requestId,
+          }),
+          targetUrl,
+        });
       }
     }
 

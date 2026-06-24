@@ -139,6 +139,22 @@ function createFakePool({ appointments = [], professionals = [], botStatuses = [
 
 function createService({ env = {}, appointments, professionals, botStatuses = [], fetchImpl } = {}) {
   const pool = createFakePool({ appointments, professionals, botStatuses });
+  const loggerCalls = {
+    error: [],
+    warn: [],
+    info: [],
+  };
+  const logger = {
+    error(...args) {
+      loggerCalls.error.push(args);
+    },
+    warn(...args) {
+      loggerCalls.warn.push(args);
+    },
+    info(...args) {
+      loggerCalls.info.push(args);
+    },
+  };
   const service = new ProfessionalAppointmentNotificationService({
     pool,
     fetchImpl,
@@ -149,10 +165,10 @@ function createService({ env = {}, appointments, professionals, botStatuses = []
       NODE_ENV: 'test',
       ...env,
     },
-    logger: { error() {}, warn() {}, info() {} },
+    logger,
   });
 
-  return { pool, service };
+  return { pool, service, loggerCalls };
 }
 
 test('buildNotificationMessage renders booking details for the professional', () => {
@@ -597,7 +613,7 @@ test('resolveInstance returns correct destination and dynamic routing success wo
   ];
 
   const sentPayloads = [];
-  const { service } = createService({
+  const { service, loggerCalls } = createService({
     appointments: [appointment],
     professionals: [professional],
     botStatuses,
@@ -614,6 +630,13 @@ test('resolveInstance returns correct destination and dynamic routing success wo
   assert.equal(sentPayloads.length, 1);
   assert.equal(sentPayloads[0].url, 'http://bot_tenant_success:3012/internal/professional-notifications');
   assert.equal(sentPayloads[0].options.headers['x-bot-instance-id'], 'bot-success');
+  assert.equal(loggerCalls.warn.length, 0);
+  assert.match(loggerCalls.info[0][0], /\[ROUTING SUCCESS\]/);
+  assert.equal(loggerCalls.info[0][1].routingSource, 'tenant_registry');
+  assert.equal(loggerCalls.info[0][1].companyId, appointment.company_id);
+  assert.equal(loggerCalls.info[0][1].botInstanceId, 'bot-success');
+  assert.equal(loggerCalls.info[0][1].notificationType, 'new_appointment');
+  assert.equal(loggerCalls.info[0][1].appointmentId, appointment.id);
 });
 
 test('stale blocks sending', async () => {
@@ -644,7 +667,7 @@ test('stale blocks sending', async () => {
     }
   ];
 
-  const { service } = createService({
+  const { service, loggerCalls } = createService({
     appointments: [appointment],
     professionals: [professional],
     botStatuses,
@@ -657,6 +680,9 @@ test('stale blocks sending', async () => {
   const result = await service.notifyNewAppointment(appointment);
   assert.equal(result.status, 'failed');
   assert.match(result.reason, /bot_instance_stale/);
+  assert.match(loggerCalls.error[0][0], /\[ROUTING FAILURE\]/);
+  assert.equal(loggerCalls.error[0][1].routingSource, 'tenant_registry');
+  assert.equal(loggerCalls.error[0][1].botInstanceId, 'bot-stale');
 });
 
 test('disabled blocks sending', async () => {
@@ -687,7 +713,7 @@ test('disabled blocks sending', async () => {
     }
   ];
 
-  const { service } = createService({
+  const { service, loggerCalls } = createService({
     appointments: [appointment],
     professionals: [professional],
     botStatuses,
@@ -700,9 +726,12 @@ test('disabled blocks sending', async () => {
   const result = await service.notifyNewAppointment(appointment);
   assert.equal(result.status, 'failed');
   assert.match(result.reason, /bot_instance_disabled/);
+  assert.match(loggerCalls.error[0][0], /\[ROUTING FAILURE\]/);
+  assert.equal(loggerCalls.error[0][1].routingSource, 'tenant_registry');
+  assert.equal(loggerCalls.error[0][1].botInstanceId, 'bot-disabled');
 });
 
-test('fallback legado funciona', async () => {
+test('fallback legado usa BOT_INTERNAL_URL quando registry nao resolve e fallback esta permitido', async () => {
   const appointment = {
     id: 'appt-route-fallback',
     company_id: 'e5e8e811-1a3b-48bb-a8a2-710f27914f6e',
@@ -721,7 +750,7 @@ test('fallback legado funciona', async () => {
   const botStatuses = []; // No registered instances
 
   const sentPayloads = [];
-  const { service } = createService({
+  const { service, loggerCalls } = createService({
     appointments: [appointment],
     professionals: [professional],
     botStatuses,
@@ -740,9 +769,53 @@ test('fallback legado funciona', async () => {
   assert.equal(result.status, 'sent');
   assert.equal(sentPayloads.length, 1);
   assert.equal(sentPayloads[0].url, 'http://fallback-legacy-bot:9999/internal/professional-notifications');
+  assert.equal(loggerCalls.warn[0][1].routingSource, 'legacy_env');
+  assert.equal(loggerCalls.warn[0][1].companyId, appointment.company_id);
+  assert.equal(loggerCalls.warn[0][1].notificationType, 'new_appointment');
 });
 
-test('ausência de instância gera erro esperado', async () => {
+test('usa fallback hardcoded quando registry nao resolve, BOT_INTERNAL_URL esta vazio e legado esta permitido', async () => {
+  const appointment = {
+    id: 'appt-route-default-fallback',
+    company_id: 'e5e8e811-1a3b-48bb-a8a2-710f27914f60',
+    professional_id: 'prof-route-default-fallback',
+    status: 'scheduled',
+    customer_name: 'Default Fallback Client',
+    service_name: 'Corte',
+  };
+  const professional = {
+    id: 'prof-route-default-fallback',
+    name: 'Default Fallback Prof',
+    phone: '5541999999999',
+    whatsapp_number: '5541999999999',
+    notify_new_appointments: true,
+  };
+
+  const sentPayloads = [];
+  const { service, loggerCalls } = createService({
+    appointments: [appointment],
+    professionals: [professional],
+    botStatuses: [],
+    env: {
+      NOTIFICATION_PROVIDER: 'whatsapp',
+      NODE_ENV: 'production',
+      BOT_INTERNAL_URL: '',
+      ALLOW_LEGACY_BOT_FALLBACK: 'true',
+    },
+    fetchImpl: async (url, options) => {
+      sentPayloads.push({ url, options });
+      return { ok: true, json: async () => ({ success: true }) };
+    },
+  });
+
+  const result = await service.notifyNewAppointment(appointment);
+  assert.equal(result.status, 'sent');
+  assert.equal(sentPayloads[0].url, 'http://bot:3010/internal/professional-notifications');
+  assert.equal(loggerCalls.warn[0][1].routingSource, 'legacy_default');
+  assert.equal(loggerCalls.warn[1][1].routingSource, 'legacy_default');
+});
+
+test('ausencia de instancia falha de forma controlada quando fallback legado esta desabilitado', async () => {
   const appointment = {
     id: 'appt-route-missing',
     company_id: 'e5e8e811-1a3b-48bb-a8a2-710f27914f6f',
@@ -760,7 +833,7 @@ test('ausência de instância gera erro esperado', async () => {
   };
   const botStatuses = []; // No registered instances
 
-  const { service } = createService({
+  const { service, loggerCalls } = createService({
     appointments: [appointment],
     professionals: [professional],
     botStatuses,
@@ -778,4 +851,57 @@ test('ausência de instância gera erro esperado', async () => {
   const result = await service.notifyNewAppointment(appointment);
   assert.equal(result.status, 'failed');
   assert.match(result.reason, /no_bot_instance_registered/);
+  assert.equal(loggerCalls.error[0][1].routingSource, 'unavailable');
+  assert.match(loggerCalls.error[0][0], /Legacy fallback disabled/);
+  assert.equal(loggerCalls.info[0][1].routingSource, 'unavailable');
+});
+
+test('nao usa fallback legado quando registry resolve corretamente', async () => {
+  const appointment = {
+    id: 'appt-route-no-fallback',
+    company_id: 'e5e8e811-1a3b-48bb-a8a2-710f27914f61',
+    professional_id: 'prof-route-no-fallback',
+    status: 'scheduled',
+    customer_name: 'Registry Client',
+    service_name: 'Corte',
+  };
+  const professional = {
+    id: 'prof-route-no-fallback',
+    name: 'Registry Prof',
+    phone: '5541999999999',
+    whatsapp_number: '5541999999999',
+    notify_new_appointments: true,
+  };
+  const botStatuses = [
+    {
+      company_id: 'e5e8e811-1a3b-48bb-a8a2-710f27914f61',
+      bot_instance_id: 'bot-no-fallback',
+      internal_host: 'bot_tenant_registry',
+      internal_port: 3015,
+      enabled: true,
+      last_heartbeat_at: new Date().toISOString(),
+      readiness: 'ready',
+    }
+  ];
+
+  const sentPayloads = [];
+  const { service, loggerCalls } = createService({
+    appointments: [appointment],
+    professionals: [professional],
+    botStatuses,
+    env: {
+      NOTIFICATION_PROVIDER: 'whatsapp',
+      NODE_ENV: 'production',
+      BOT_INTERNAL_URL: 'http://fallback-legacy-bot:9999/internal/professional-notifications',
+    },
+    fetchImpl: async (url, options) => {
+      sentPayloads.push({ url, options });
+      return { ok: true, json: async () => ({ success: true }) };
+    },
+  });
+
+  const result = await service.notifyNewAppointment(appointment);
+  assert.equal(result.status, 'sent');
+  assert.equal(sentPayloads[0].url, 'http://bot_tenant_registry:3015/internal/professional-notifications');
+  assert.equal(loggerCalls.warn.length, 0);
 });

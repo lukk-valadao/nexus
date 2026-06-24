@@ -152,8 +152,15 @@ O fallback `BOT_INTERNAL_URL` ainda existe para notificações profissionais qua
 Nesta fase:
 
 - ele continua transitório e explícito
+- ele pode ser desligado de forma controlada com `ALLOW_LEGACY_BOT_FALLBACK=false`
 - tenants sem registry não devem depender silenciosamente dele
 - `nexus-bot-1` permanece apenas como passivo legado até a migração final desse fluxo
+
+Critério para aposentadoria do legado:
+
+- observar em VPS um período sem ocorrências de `routingSource = legacy_env` ou `routingSource = legacy_default`
+- confirmar que o painel já não depende do legado
+- só então desligar o fallback e remover `nexus-bot-1`
 
 ## Validação operacional
 
