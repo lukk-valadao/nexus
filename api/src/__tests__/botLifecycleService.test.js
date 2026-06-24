@@ -166,6 +166,11 @@ test('getStatus returns detailed observability status', async () => {
   assert.equal(status.readiness, 'ready');
   assert.equal(status.stale, false);
   assert.equal(status.registered, true);
+  assert.equal(status.source, 'tenant_registry');
+  assert.equal(status.isFallback, false);
+  assert.equal(status.requestedCompanyId, 'company-a');
+  assert.equal(status.resolvedCompanyId, 'company-a');
+  assert.equal(status.tenantRegistered, true);
 });
 
 test('getStatus returns registry-safe placeholder when no instance is registered', async () => {
@@ -175,12 +180,60 @@ test('getStatus returns registry-safe placeholder when no instance is registered
   const status = await service.getStatus('company-missing', null);
 
   assert.equal(status.registered, false);
-  assert.equal(status.status, 'not_registered');
-  assert.equal(status.connectionState, 'not_registered');
+  assert.equal(status.status, 'not_configured');
+  assert.equal(status.connectionState, 'not_configured');
   assert.equal(status.running, false);
-  assert.equal(status.readiness, 'not_configured');
+  assert.equal(status.readiness, 'not_ready');
   assert.equal(status.operationalStatus, 'not_configured');
-  assert.equal(status.message, 'Bot ainda não ativado');
+  assert.equal(status.message, 'Bot não configurado para este tenant');
+  assert.equal(status.source, 'tenant_registry');
+  assert.equal(status.isFallback, false);
+  assert.equal(status.requestedCompanyId, 'company-missing');
+  assert.equal(status.resolvedCompanyId, null);
+  assert.equal(status.tenantRegistered, false);
+});
+
+test('getStatus exposes explicit global fallback metadata for superadmin scenarios', async () => {
+  const botStatuses = [
+    {
+      company_id: 'company-a',
+      bot_instance_id: 'inst-a',
+      internal_host: 'bot_tenant_a',
+      internal_port: 3010,
+      enabled: true,
+      health: 'healthy',
+      readiness: 'ready',
+      last_heartbeat_at: new Date().toISOString()
+    }
+  ];
+
+  const containers = [
+    {
+      Id: 'cont-123',
+      Names: ['/nexus-bot-tenant-a-1'],
+      Labels: {
+        'nexus.company_id': 'company-a',
+        'nexus.bot_instance_id': 'inst-a'
+      },
+      State: {
+        Status: 'running',
+        Running: true
+      }
+    }
+  ];
+
+  const { mockPool, mockDocker } = createMocks({ botStatuses, containers });
+  const service = new BotLifecycleService({ pool: mockPool, docker: mockDocker });
+
+  const status = await service.getStatus('company-missing', null, { allowGlobalFallback: true });
+
+  assert.equal(status.registered, true);
+  assert.equal(status.source, 'global_fallback');
+  assert.equal(status.isFallback, true);
+  assert.equal(status.requestedCompanyId, 'company-missing');
+  assert.equal(status.resolvedCompanyId, 'company-a');
+  assert.equal(status.tenantRegistered, false);
+  assert.equal(status.message, 'Exibindo instância global preferida para observação administrativa. Este tenant não possui bot próprio registrado.');
 });
 
 test('controlAction executes start, stop, restart operations', async () => {

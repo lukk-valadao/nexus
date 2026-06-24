@@ -531,6 +531,8 @@ class ProfessionalAppointmentNotificationService {
     }
 
     if (!targetUrl) {
+      // Transitional legacy fallback: kept only while tenants without registry entries
+      // are still being mapped away from the old single-bot notification flow.
       const fallbackUrl = this.env.BOT_INTERNAL_URL || (this.env.ALLOW_LEGACY_BOT_FALLBACK !== 'false' ? 'http://bot:3010/internal/professional-notifications' : null);
       if (fallbackUrl) {
         targetUrl = fallbackUrl;

@@ -3156,14 +3156,14 @@ async function resolveRegistryBackedBotStatus(req) {
             id: null,
             companyId: requestedCompanyId,
             botInstanceId: requestedBotInstanceId,
-            status: 'not_registered',
+            status: 'not_configured',
             connected: false,
-            connectionState: 'not_registered',
+            connectionState: 'not_configured',
             qrRequired: false,
             health: 'unknown',
-            readiness: 'not_configured',
+            readiness: 'not_ready',
             operationalStatus: 'not_configured',
-            message: 'Bot ainda não ativado',
+            message: lifecycleStatus.message || 'Bot não configurado para este tenant',
             since: null,
             lastSeen: null,
             lastHeartbeatAt: null,
@@ -3181,6 +3181,11 @@ async function resolveRegistryBackedBotStatus(req) {
             stale: false,
             enabled: false,
             availableInstances: [],
+            source: lifecycleStatus.source || 'tenant_registry',
+            isFallback: lifecycleStatus.isFallback === true,
+            requestedCompanyId: lifecycleStatus.requestedCompanyId || requestedCompanyId || null,
+            resolvedCompanyId: lifecycleStatus.resolvedCompanyId || null,
+            tenantRegistered: lifecycleStatus.tenantRegistered === true,
         };
     }
 
@@ -3228,6 +3233,12 @@ async function resolveRegistryBackedBotStatus(req) {
         stale: lifecycleStatus.stale,
         enabled: lifecycleStatus.enabled,
         availableInstances,
+        source: lifecycleStatus.source || 'tenant_registry',
+        isFallback: lifecycleStatus.isFallback === true,
+        requestedCompanyId: lifecycleStatus.requestedCompanyId || requestedCompanyId || null,
+        resolvedCompanyId: lifecycleStatus.resolvedCompanyId || lifecycleStatus.companyId || row.companyId || null,
+        tenantRegistered: lifecycleStatus.tenantRegistered !== false,
+        message: lifecycleStatus.message || row.message || null,
     };
 
     if (merged.connectionState === 'waiting_qr' && merged.internalHost && merged.internalPort) {

@@ -93,12 +93,21 @@ function formatTimestamp(value) {
 
 function getConnectionVisualState(botStatus, isQrExpired, timeSinceLastUpdate) {
   const connectionState = botStatus?.connectionState || 'disconnected';
+  const isFallback = botStatus?.isFallback === true || botStatus?.source === 'global_fallback';
 
   if (botStatus?.registered === false || BOT_NOT_REGISTERED_STATES.has(connectionState)) {
     return {
       dot: 'bg-sky-400 shadow-[0_0_10px_#38bdf8]',
       text: 'text-sky-300',
       label: 'Bot ainda não ativado',
+    };
+  }
+
+  if (isFallback) {
+    return {
+      dot: 'bg-sky-500 shadow-[0_0_10px_#0ea5e9]',
+      text: 'text-sky-300',
+      label: 'Observação administrativa',
     };
   }
 
@@ -1175,10 +1184,14 @@ export default function Settings() {
   }, [isModalOpen, closeModal]);
 
   // Frontend should expire by "last QR seen" instead of backend timestamp to avoid false expiration.
+  const currentUser = getCurrentUser();
   const qrAgeSeconds = lastQrSeenAt ? Math.floor((Date.now() - lastQrSeenAt) / 1000) : 0;
   const isQrExpired = botStatus?.connectionState === 'waiting_qr' && (botStatus?.qrAvailable === false || qrAgeSeconds > 120);
   const connectionVisualState = getConnectionVisualState(botStatus, isQrExpired, timeSinceLastUpdate);
   const isBotNotRegistered = botStatus?.registered === false || BOT_NOT_REGISTERED_STATES.has(botStatus?.connectionState);
+  const isGlobalFallback = botStatus?.isFallback === true || botStatus?.source === 'global_fallback';
+  const requestedCompanyId = botStatus?.requestedCompanyId || currentUser?.company_id || null;
+  const resolvedCompanyId = botStatus?.resolvedCompanyId || botStatus?.companyId || null;
 
   // Busca configurações do bot
   const fetchSettings = useCallback(() => {
@@ -1253,8 +1266,11 @@ export default function Settings() {
     };
   }, [fetchBotStatus]);
 
-  const currentUser = getCurrentUser();
   const botOrientation = useMemo(() => {
+    if (isGlobalFallback) {
+      return 'Exibindo uma instância global preferida apenas para observação administrativa. Este tenant não possui bot próprio registrado.';
+    }
+
     switch (botStatus?.connectionState) {
       case 'ready':
         return 'O bot está conectado e respondendo pelo runtime tenant-aware atual.';
@@ -1278,9 +1294,14 @@ export default function Settings() {
           ? 'Sua empresa foi aprovada, mas ainda não existe bot registrado para este tenant.'
           : 'Status do bot indisponível no momento.';
     }
-  }, [botStatus]);
+  }, [botStatus, isGlobalFallback]);
 
   const handleRefreshQr = useCallback(async () => {
+    if (isGlobalFallback) {
+      setSystemMessage({ type: 'error', text: 'O fallback global é apenas observacional. Este tenant não pode renovar o QR de outra instância.' });
+      return;
+    }
+
     if (botStatus?.connectionState !== 'waiting_qr') {
       setSystemMessage({ type: 'error', text: 'O QR só pode ser renovado quando o bot estiver aguardando autenticação.' });
       return;
@@ -1292,7 +1313,7 @@ export default function Settings() {
       const response = await fetchWithAuth(`${API_URL}/api/bot/qr/refresh`, {
         method: 'POST',
         body: JSON.stringify({
-          companyId: botStatus?.companyId || currentUser?.company_id || null,
+          companyId: resolvedCompanyId || currentUser?.company_id || null,
           botInstanceId: botStatus?.botInstanceId || null,
         }),
       });
@@ -1314,7 +1335,7 @@ export default function Settings() {
     } finally {
       setQrRefreshBusy(false);
     }
-  }, [botStatus, currentUser?.company_id, scheduleBotStatusRefresh]);
+  }, [botStatus, currentUser?.company_id, isGlobalFallback, resolvedCompanyId, scheduleBotStatusRefresh]);
 
   useEffect(() => {
     fetchSettings();
@@ -1969,7 +1990,7 @@ export default function Settings() {
                 </div>
               </div>
 
-              {botStatus?.connectionState === 'ready' && (
+              {botStatus?.connectionState === 'ready' && !isGlobalFallback && (
                 <div className="space-y-4">
                   <div className="w-24 h-24 bg-emerald-500/10 rounded-full flex items-center justify-center border border-emerald-500/20 mx-auto">
                     <Smartphone className="w-10 h-10 text-emerald-400 shadow-[0_0_20px_rgba(16,185,129,0.2)]" />
@@ -1981,7 +2002,43 @@ export default function Settings() {
                 </div>
               )}
 
-              {botStatus?.connectionState === 'waiting_qr' && botStatus?.qrCode && (
+              {isGlobalFallback && (
+                <div className="w-full max-w-xl space-y-4 rounded-3xl border border-sky-500/20 bg-sky-500/10 p-6 text-left">
+                  <div className="flex items-start gap-3">
+                    <div className="mt-0.5 rounded-full bg-sky-500/15 p-2">
+                      <AlertCircle className="w-5 h-5 text-sky-300" />
+                    </div>
+                    <div className="space-y-2">
+                      <p className="text-sm font-semibold text-sky-100">
+                        Exibindo instância global preferida para observação administrativa
+                      </p>
+                      <p className="text-sm text-neutral-300">
+                        Este tenant não possui bot próprio registrado. O painel está mostrando uma instância tenant-aware resolvida apenas para acompanhamento operacional.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 gap-3 text-left md:grid-cols-2">
+                    <div className="rounded-2xl border border-white/10 bg-[#0A0A0A] p-4">
+                      <p className="text-[10px] font-black uppercase tracking-widest text-neutral-500">Tenant solicitado</p>
+                      <p className="mt-2 text-sm text-white">{requestedCompanyId || 'n/d'}</p>
+                    </div>
+                    <div className="rounded-2xl border border-white/10 bg-[#0A0A0A] p-4">
+                      <p className="text-[10px] font-black uppercase tracking-widest text-neutral-500">Tenant resolvido</p>
+                      <p className="mt-2 text-sm text-white">{resolvedCompanyId || 'n/d'}</p>
+                    </div>
+                    <div className="rounded-2xl border border-white/10 bg-[#0A0A0A] p-4">
+                      <p className="text-[10px] font-black uppercase tracking-widest text-neutral-500">Bot Instance resolvida</p>
+                      <p className="mt-2 text-sm text-white">{botStatus?.botInstanceId || 'n/d'}</p>
+                    </div>
+                    <div className="rounded-2xl border border-white/10 bg-[#0A0A0A] p-4">
+                      <p className="text-[10px] font-black uppercase tracking-widest text-neutral-500">Origem do status</p>
+                      <p className="mt-2 text-sm text-white">{botStatus?.source || 'tenant_registry'}</p>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {botStatus?.connectionState === 'waiting_qr' && botStatus?.qrCode && !isGlobalFallback && (
                 <div className="space-y-6 w-full flex flex-col items-center">
                   {isQrExpired ? (
                     /* QR CODE EXPIRADO */
@@ -2050,7 +2107,7 @@ export default function Settings() {
                 </div>
               )}
 
-              {botStatus?.connectionState === 'waiting_qr' && !botStatus?.qrCode && (
+              {botStatus?.connectionState === 'waiting_qr' && !botStatus?.qrCode && !isGlobalFallback && (
                 <div className="py-10 px-6 w-full max-w-[420px] mx-auto bg-[#0A0A0A] border border-[#262626] rounded-3xl text-center space-y-5">
                   <div className="w-16 h-16 mx-auto rounded-full bg-amber-500/10 border border-amber-500/20 flex items-center justify-center">
                     <AlertCircle className="w-8 h-8 text-amber-400" />
@@ -2079,7 +2136,7 @@ export default function Settings() {
                 </div>
               )}
 
-              {botStatus?.connectionState !== 'ready' && botStatus?.connectionState !== 'waiting_qr' && (
+              {botStatus?.connectionState !== 'ready' && botStatus?.connectionState !== 'waiting_qr' && !isGlobalFallback && (
                 <div className="py-12 flex flex-col items-center gap-4">
                   <RefreshCw className={`w-12 h-12 text-white/10 ${botStatus?.connectionState === 'starting' || botStatus?.connectionState === 'recovering' ? 'animate-spin' : ''}`} />
                   <p className="text-neutral-300 max-w-xs">{botOrientation}</p>
@@ -2098,6 +2155,19 @@ export default function Settings() {
                     </p>
                     <p className="text-xs text-neutral-400">
                       Nesta fase o painel não gera QR, não cria bot, não inicia container e não tenta usar runtime legado automaticamente.
+                    </p>
+                  </div>
+                </div>
+              ) : isGlobalFallback ? (
+                <div className="glass-panel p-8 rounded-3xl border border-[#262626] space-y-4">
+                  <h3 className="text-lg font-semibold text-white">Observação administrativa</h3>
+                  <div className="rounded-2xl border border-sky-500/20 bg-sky-500/10 p-5 space-y-3">
+                    <p className="text-sky-200 font-semibold">Bot não configurado para este tenant</p>
+                    <p className="text-sm text-neutral-300">
+                      O usuário atual pertence a um tenant sem bot próprio registrado. Por isso o painel exibe uma instância global preferida apenas para observação administrativa.
+                    </p>
+                    <p className="text-xs text-neutral-400">
+                      Nenhum QR desta tela pertence ao tenant solicitado, nenhuma sessão pode ser renovada aqui e o painel não tenta iniciar `legacy_bot_container`.
                     </p>
                   </div>
                 </div>
@@ -2130,22 +2200,36 @@ export default function Settings() {
                   </p>
                 </div>
 
+                {isGlobalFallback && (
+                  <div className="rounded-2xl border border-sky-500/20 bg-sky-500/10 p-4 text-sm text-sky-100">
+                    Exibindo instância global preferida para observação administrativa. Este tenant não possui bot próprio registrado.
+                  </div>
+                )}
+
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                   <div className="bg-[#0A0A0A] border border-[#262626] rounded-2xl p-4">
                     <p className="text-[10px] font-black uppercase tracking-widest text-neutral-500">Tenant atual</p>
-                    <p className="text-sm text-white mt-2">{currentUser?.company_id || 'n/d'}</p>
+                    <p className="text-sm text-white mt-2">{requestedCompanyId || 'n/d'}</p>
+                  </div>
+                  <div className="bg-[#0A0A0A] border border-[#262626] rounded-2xl p-4">
+                    <p className="text-[10px] font-black uppercase tracking-widest text-neutral-500">Tenant resolvido</p>
+                    <p className="text-sm text-white mt-2">{resolvedCompanyId || 'n/d'}</p>
                   </div>
                   <div className="bg-[#0A0A0A] border border-[#262626] rounded-2xl p-4">
                     <p className="text-[10px] font-black uppercase tracking-widest text-neutral-500">Bot Instance</p>
                     <p className="text-sm text-white mt-2">{botStatus?.botInstanceId || 'ativação pendente'}</p>
                   </div>
                   <div className="bg-[#0A0A0A] border border-[#262626] rounded-2xl p-4">
+                    <p className="text-[10px] font-black uppercase tracking-widest text-neutral-500">Origem do status</p>
+                    <p className="text-sm text-white mt-2">{botStatus?.source || 'tenant_registry'}</p>
+                  </div>
+                  <div className="bg-[#0A0A0A] border border-[#262626] rounded-2xl p-4">
                     <p className="text-[10px] font-black uppercase tracking-widest text-neutral-500">Connection State</p>
-                    <p className="text-sm text-white mt-2">{isBotNotRegistered ? 'not_registered' : (botStatus?.connectionState || 'desconhecido')}</p>
+                    <p className="text-sm text-white mt-2">{isBotNotRegistered ? 'not_configured' : (botStatus?.connectionState || 'desconhecido')}</p>
                   </div>
                   <div className="bg-[#0A0A0A] border border-[#262626] rounded-2xl p-4">
                     <p className="text-[10px] font-black uppercase tracking-widest text-neutral-500">Readiness</p>
-                    <p className="text-sm text-white mt-2">{isBotNotRegistered ? 'not_configured' : (botStatus?.readiness || 'unavailable')}</p>
+                    <p className="text-sm text-white mt-2">{isBotNotRegistered ? 'not_ready' : (botStatus?.readiness || 'unavailable')}</p>
                   </div>
                   <div className="bg-[#0A0A0A] border border-[#262626] rounded-2xl p-4">
                     <p className="text-[10px] font-black uppercase tracking-widest text-neutral-500">Último heartbeat</p>
@@ -2160,7 +2244,9 @@ export default function Settings() {
                 <p className="text-[10px] text-neutral-400 leading-relaxed">
                   {isBotNotRegistered
                     ? 'Ausência de bot registrado não é falha de runtime. Isso apenas indica que a empresa ainda aguarda ativação operacional manual. O painel não tenta iniciar `legacy_bot_container`.'
-                    : 'Se o estado estiver `waiting_qr` sem QR disponível, use a ação de gerar novo QR. Se estiver `auth_failure` ou `disconnected`, revise a sessão do WhatsApp e o registry do tenant. O painel não tenta iniciar `legacy_bot_container`.'}
+                    : isGlobalFallback
+                      ? 'Fallback global é apenas observacional para superadmin. Tenants sem bot próprio não devem depender silenciosamente desta instância nem do `legacy_bot_container`.'
+                      : 'Se o estado estiver `waiting_qr` sem QR disponível, use a ação de gerar novo QR. Se estiver `auth_failure` ou `disconnected`, revise a sessão do WhatsApp e o registry do tenant. O painel não tenta iniciar `legacy_bot_container`.'}
                 </p>
               </div>
             </div>

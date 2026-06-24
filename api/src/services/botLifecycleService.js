@@ -34,27 +34,55 @@ class BotLifecycleService {
     this.docker = docker;
   }
 
-  async resolveRegistryInstance(companyId, botInstanceId, options = {}) {
+  async resolveRegistrySelection(companyId, botInstanceId, options = {}) {
     const discovery = new BotDiscoveryService(this.pool);
     let instance = null;
+    let source = 'tenant_registry';
+    let tenantRegistered = false;
+    const requestedCompanyId = companyId || null;
+    const requestedBotInstanceId = botInstanceId || null;
 
     if (companyId) {
       instance = await discovery.resolveInstance(companyId, botInstanceId || null, { enabledOnly: false });
+      tenantRegistered = Boolean(instance);
     } else if (botInstanceId) {
       const matches = await discovery.listInstances({ enabledOnly: false, botInstanceId });
       instance = selectPreferredInstance(matches);
+      tenantRegistered = Boolean(instance);
     }
 
     if (!instance && options.allowGlobalFallback === true) {
       const allInstances = await discovery.listInstances({ enabledOnly: false });
       instance = selectPreferredInstance(allInstances);
+      if (instance) {
+        source = 'global_fallback';
+      }
     }
 
-    return instance || null;
+    const isFallback = source === 'global_fallback';
+
+    return {
+      instance: instance || null,
+      source,
+      isFallback,
+      tenantRegistered,
+      requestedCompanyId,
+      requestedBotInstanceId,
+      resolvedCompanyId: instance?.companyId || null,
+      resolvedBotInstanceId: instance?.botInstanceId || null,
+      message: isFallback
+        ? 'Exibindo instância global preferida para observação administrativa. Este tenant não possui bot próprio registrado.'
+        : null,
+    };
+  }
+
+  async resolveRegistryInstance(companyId, botInstanceId, options = {}) {
+    const selection = await this.resolveRegistrySelection(companyId, botInstanceId, options);
+    return selection.instance || null;
   }
 
   async resolveContainer(companyId, botInstanceId, options = {}) {
-    const instance = await this.resolveRegistryInstance(companyId, botInstanceId, options);
+    const { instance } = await this.resolveRegistrySelection(companyId, botInstanceId, options);
     if (!instance) {
       const error = new Error(`Bot instance not found for company ${companyId} and instance ${botInstanceId}`);
       error.code = 'BOT_INSTANCE_NOT_FOUND';
@@ -95,18 +123,28 @@ class BotLifecycleService {
   }
 
   async getStatus(companyId, botInstanceId, options = {}) {
-    const instance = await this.resolveRegistryInstance(companyId, botInstanceId, options);
+    const selection = await this.resolveRegistrySelection(companyId, botInstanceId, options);
+    const {
+      instance,
+      source,
+      isFallback,
+      tenantRegistered,
+      requestedCompanyId,
+      resolvedCompanyId,
+      requestedBotInstanceId,
+    } = selection;
+
     if (!instance) {
       return {
-        companyId: companyId || null,
-        botInstanceId: botInstanceId || null,
+        companyId: requestedCompanyId,
+        botInstanceId: requestedBotInstanceId,
         containerName: null,
-        status: 'not_registered',
-        connectionState: 'not_registered',
+        status: 'not_configured',
+        connectionState: 'not_configured',
         health: 'unknown',
-        readiness: 'not_configured',
+        readiness: 'not_ready',
         operationalStatus: 'not_configured',
-        message: 'Bot ainda não ativado',
+        message: 'Bot não configurado para este tenant',
         lastHeartbeatAt: null,
         stale: false,
         enabled: false,
@@ -114,6 +152,11 @@ class BotLifecycleService {
         startedAt: null,
         exitCode: null,
         registered: false,
+        source,
+        isFallback,
+        requestedCompanyId,
+        resolvedCompanyId,
+        tenantRegistered,
       };
     }
 
@@ -145,6 +188,14 @@ class BotLifecycleService {
       internalHost: instance.internalHost || null,
       internalPort: instance.internalPort || null,
       registered: true,
+      source,
+      isFallback,
+      requestedCompanyId,
+      resolvedCompanyId,
+      tenantRegistered,
+      message: isFallback
+        ? 'Exibindo instância global preferida para observação administrativa. Este tenant não possui bot próprio registrado.'
+        : null,
     };
   }
 

@@ -119,6 +119,42 @@ docker ps --format '{{.Names}}\t{{.Status}}'
 - Não criar bot automaticamente durante a aprovação manual.
 - Não provisionar runtime WhatsApp automaticamente durante a aprovação manual.
 
+## Tenant administrativo sem bot próprio
+
+Nesta etapa, o tenant `83c30ebc-3cca-456c-bf03-7c18aeb34a55` é tratado como tenant administrativo/plataforma.
+
+Isso significa:
+
+- ele pode ter dados administrativos e de negócio
+- ele não recebe `bot_status` próprio nesta fase
+- ele não deve exibir no painel um bot tenant-aware de outro tenant como se fosse seu
+
+Quando um usuário `superadmin` consultar `/api/bot/status` sem `bot_status` para o tenant solicitado:
+
+- o backend pode retornar `source = global_fallback`
+- `isFallback = true`
+- `requestedCompanyId` indica o tenant do JWT
+- `resolvedCompanyId` indica o tenant real da instância exibida
+
+Esse fallback global existe apenas para observação administrativa.
+
+Importante:
+
+- fallback global não significa que o tenant possui WhatsApp próprio
+- o painel não deve instruir QR como se a sessão pertencesse ao tenant solicitado
+- login, settings e signup não dependem do `nexus-bot-1`
+- a remoção do legado só deve ocorrer depois da neutralização do fallback de notificações profissionais
+
+## Fallback legado de notificações
+
+O fallback `BOT_INTERNAL_URL` ainda existe para notificações profissionais quando não há instância tenant-aware resolvida.
+
+Nesta fase:
+
+- ele continua transitório e explícito
+- tenants sem registry não devem depender silenciosamente dele
+- `nexus-bot-1` permanece apenas como passivo legado até a migração final desse fluxo
+
 ## Validação operacional
 
 O lab de observação passa a considerar:
