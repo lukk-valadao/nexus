@@ -278,7 +278,7 @@ test('sends whatsapp notification through bot endpoint for any bookings', async 
   const { pool, service } = createService({
     appointments: [appointment],
     professionals: [professional],
-    env: { NOTIFICATION_PROVIDER: 'whatsapp', NODE_ENV: 'production' },
+    env: { NOTIFICATION_PROVIDER: 'whatsapp', NODE_ENV: 'production', ALLOW_LEGACY_BOT_FALLBACK: 'true' },
     fetchImpl: async (url, options) => {
       sentPayloads.push({ url, options });
       return { ok: true, json: async () => ({ success: true }) };
@@ -455,6 +455,7 @@ test('fails gracefully when bot rejects the professional number as invalid', asy
       PROFESSIONAL_NOTIFICATION_PROVIDER: 'whatsapp',
       PROFESSIONAL_NOTIFICATIONS_ENABLED: 'true',
       NODE_ENV: 'production',
+      ALLOW_LEGACY_BOT_FALLBACK: 'true',
     },
     fetchImpl: async () => ({
       ok: false,

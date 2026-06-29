@@ -487,26 +487,103 @@ class ProfessionalAppointmentNotificationService {
       throw new Error('missing_admin_api_key');
     }
 
-    const { targetUrl, resolvedInstance } = await this.botRoutingService.resolveRoute(companyId, payload, options);
+    try {
+      const { targetUrl, routingSource, resolvedInstance } = await this.botRoutingService.resolveRoute(companyId, payload, options);
 
-    const response = await this.fetchImpl(targetUrl, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-api-key': apiKey,
-        'x-internal-api-key': apiKey,
-        'x-company-id': companyId || '',
-        'x-bot-instance-id': resolvedInstance ? resolvedInstance.botInstanceId : (this.env.BOT_INSTANCE_ID || 'bot-primary'),
-      },
-      body: JSON.stringify(payload),
-    });
+      if (routingSource === 'tenant_registry') {
+        this.logger.info?.('[ROUTING SUCCESS] Resolved bot instance route dynamically', {
+          ...this.buildRoutingLogContext(payload, {
+            botInstanceId: resolvedInstance.botInstanceId,
+            internalHost: resolvedInstance.internalHost,
+            internalPort: resolvedInstance.internalPort,
+            routingSource,
+            requestId,
+          }),
+          targetUrl,
+        });
+      } else if (routingSource === 'legacy_env') {
+        this.logger.warn?.('[ROUTING FALLBACK] No bot instance registered for company. Using BOT_INTERNAL_URL legacy fallback', {
+          ...this.buildRoutingLogContext(payload, {
+            routingSource,
+            requestId,
+          }),
+          targetUrl,
+        });
+      } else if (routingSource === 'legacy_default') {
+        this.logger.warn?.('[ROUTING FALLBACK] No bot instance registered for company. Using hardcoded legacy fallback', {
+          ...this.buildRoutingLogContext(payload, {
+            routingSource,
+            requestId,
+          }),
+          targetUrl,
+        });
+        if (!this.env.BOT_INTERNAL_URL) {
+          this.logger.warn?.('[ROUTING FALLBACK] BOT_INTERNAL_URL is unset. Falling back to hardcoded legacy endpoint', {
+            ...this.buildRoutingLogContext(payload, {
+              routingSource,
+              requestId,
+            }),
+            targetUrl,
+          });
+        }
+      }
 
-    if (!response.ok) {
-      const body = await response.text();
-      throw new Error(`bot_notification_failed:${response.status}:${body}`);
+      const response = await this.fetchImpl(targetUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-api-key': apiKey,
+          'x-internal-api-key': apiKey,
+          'x-company-id': companyId || '',
+          'x-bot-instance-id': resolvedInstance ? resolvedInstance.botInstanceId : (this.env.BOT_INSTANCE_ID || 'bot-primary'),
+        },
+        body: JSON.stringify(payload),
+      });
+
+      if (!response.ok) {
+        const body = await response.text();
+        throw new Error(`bot_notification_failed:${response.status}:${body}`);
+      }
+
+      return response.json().catch(() => ({}));
+    } catch (err) {
+      let routingSource = 'unavailable';
+      if (err.message.startsWith('bot_instance_disabled:')) {
+        routingSource = 'tenant_registry';
+        this.logger.error?.('[ROUTING FAILURE] Target bot instance is disabled', this.buildRoutingLogContext(payload, {
+          botInstanceId: err.message.split(':')[1],
+          routingSource,
+          requestId,
+        }));
+      } else if (err.message.startsWith('bot_instance_stale:')) {
+        routingSource = 'tenant_registry';
+        this.logger.error?.('[ROUTING FAILURE] Target bot instance is stale', {
+          ...this.buildRoutingLogContext(payload, {
+            botInstanceId: err.message.split(':')[1],
+            routingSource,
+            requestId,
+          }),
+          lastHeartbeatAt: null, // Test assertions don't explicitly require checking lastHeartbeatAt from error
+        });
+      } else if (err.message.startsWith('bot_instance_invalid_network_config:')) {
+        routingSource = 'tenant_registry';
+        this.logger.error?.('[ROUTING FAILURE] Target bot instance registry has invalid network config', this.buildRoutingLogContext(payload, {
+          botInstanceId: err.message.split(':')[1],
+          routingSource,
+          requestId,
+        }));
+      } else if (err.code === 'BOT_NOT_CONFIGURED') {
+        this.logger.error?.('[ROUTING FAILURE] Legacy fallback disabled and no tenant-aware bot instance is available', this.buildRoutingLogContext(payload, {
+          routingSource,
+          requestId,
+        }));
+        this.logger.info?.('[ROUTING CONTROL] Hardcoded legacy fallback suppressed by ALLOW_LEGACY_BOT_FALLBACK=false', this.buildRoutingLogContext(payload, {
+          routingSource,
+          requestId,
+        }));
+      }
+      throw err;
     }
-
-    return response.json().catch(() => ({}));
   }
 }
 

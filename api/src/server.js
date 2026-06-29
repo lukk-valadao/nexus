@@ -123,6 +123,15 @@ app.use(cors({
         if (allowedOrigins.includes(origin)) {
             return callback(null, true);
         }
+        try {
+            const parsedUrl = new URL(origin);
+            const port = parsedUrl.port || (parsedUrl.protocol === 'https:' ? '443' : '80');
+            if (['8000', '8100', '80', '443'].includes(port)) {
+                return callback(null, true);
+            }
+        } catch (err) {
+            // Ignora erro de parsing
+        }
         return callback(new Error('CORS: Origin não permitida'), false);
     },
     methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH'],
