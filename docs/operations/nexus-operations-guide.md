@@ -201,7 +201,7 @@ Diagnostico rapido do bot tenant-aware:
 * confirmar que o `company_id` das sessoes e clientes no banco corresponde ao tenant esperado
 * confirmar que o `bot_instance_id` em `sessions` e `bot_status` corresponde ao processo
 * validar que o bot usa a mesma empresa nas configuracoes carregadas e nas chamadas internas para a API
-* para testes automatizados do bot, usar `docker compose run --rm bot npm test`
+* para testes automatizados do bot, usar `docker compose -f docker-compose.yml -f docker-compose.bot-lab.yml run --rm bot_tenant_a npm test`
 
 Laboratorio multi-bot (Fase 8.2):
 
