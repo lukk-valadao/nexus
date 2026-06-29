@@ -44,6 +44,24 @@ jobs:
           test -f PROJECT_IDENTITY.md
           grep -q 'github.com/lukk-valadao/nexus' PROJECT_IDENTITY.md
 
+          # 1. Backup prévio do banco de dados
+          echo "Realizando backup preventivo do banco de dados..."
+          mkdir -p backups
+          DB_USER="nexus"
+          DB_NAME="nexus_data"
+          if [ -f .env.api ]; then
+            DB_USER=\$(grep '^DB_USER=' .env.api | cut -d '=' -f 2 || echo "nexus")
+            DB_NAME=\$(grep '^DB_NAME=' .env.api | cut -d '=' -f 2 || echo "nexus_data")
+          fi
+          DB_CONTAINER=\$(docker ps --format '{{.Names}}' | grep -E 'db-1|database' | head -n 1)
+          if [ -n "\$DB_CONTAINER" ]; then
+            docker exec "\$DB_CONTAINER" pg_dump -U "\$DB_USER" -d "\$DB_NAME" > "backups/backup_pre_deploy_\$(date +%Y%m%d_%H%M%S).sql"
+            echo "Backup concluído com sucesso."
+          else
+            echo "Aviso: Container de banco de dados não encontrado, pulando backup."
+          fi
+
+          # 2. Atualizar código
           git fetch origin
           git checkout production
           git reset --hard origin/production
