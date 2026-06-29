@@ -60,58 +60,16 @@ test('BotRoutingService - resolve route when instance is disabled', async () => 
   );
 });
 
-test('BotRoutingService - resolve route with fallback allowed by ALLOW_LEGACY_BOT_FALLBACK=true', async () => {
+test('BotRoutingService - resolve route without registered tenant bot throws BOT_NOT_CONFIGURED', async () => {
   const mockPool = {
     query: async () => ({ rows: [] }) // No registered instance
   };
 
-  const service = new BotRoutingService({
-    pool: mockPool,
-    env: {
-      ALLOW_LEGACY_BOT_FALLBACK: 'true',
-      BOT_INTERNAL_URL: 'http://my-fallback-host:8080/notifications'
-    }
-  });
-
-  const result = await service.resolveRoute('tenant-fallback-company', {}, { requestId: 'req-3' });
-  assert.equal(result.routingSource, 'legacy_env');
-  assert.equal(result.targetUrl, 'http://my-fallback-host:8080/notifications');
-});
-
-test('BotRoutingService - resolve route falls back to hardcoded default if BOT_INTERNAL_URL is empty but allowed', async () => {
-  const mockPool = {
-    query: async () => ({ rows: [] })
-  };
-
-  const service = new BotRoutingService({
-    pool: mockPool,
-    env: {
-      ALLOW_LEGACY_BOT_FALLBACK: 'true',
-      BOT_INTERNAL_URL: ''
-    }
-  });
-
-  const result = await service.resolveRoute('tenant-fallback-company', {}, { requestId: 'req-4' });
-  assert.equal(result.routingSource, 'legacy_default');
-  assert.equal(result.targetUrl, 'http://bot:3010/internal/professional-notifications');
-});
-
-test('BotRoutingService - resolve route blocked by ALLOW_LEGACY_BOT_FALLBACK=false throws BOT_NOT_CONFIGURED', async () => {
-  const mockPool = {
-    query: async () => ({ rows: [] })
-  };
-
-  const service = new BotRoutingService({
-    pool: mockPool,
-    env: {
-      ALLOW_LEGACY_BOT_FALLBACK: 'false',
-      BOT_INTERNAL_URL: 'http://some-fallback'
-    }
-  });
+  const service = new BotRoutingService({ pool: mockPool, env: {} });
 
   await assert.rejects(
     async () => {
-      await service.resolveRoute('tenant-blocked-company', {}, { requestId: 'req-5' });
+      await service.resolveRoute('tenant-missing-company', {}, { requestId: 'req-3' });
     },
     (err) => {
       assert.equal(err.code, 'BOT_NOT_CONFIGURED');
@@ -121,19 +79,16 @@ test('BotRoutingService - resolve route blocked by ALLOW_LEGACY_BOT_FALLBACK=fal
   );
 });
 
-test('BotRoutingService - resolve route blocked by missing ALLOW_LEGACY_BOT_FALLBACK throws BOT_NOT_CONFIGURED', async () => {
+test('BotRoutingService - resolve route without company context and no registry match throws BOT_NOT_CONFIGURED', async () => {
   const mockPool = {
     query: async () => ({ rows: [] })
   };
 
-  const service = new BotRoutingService({
-    pool: mockPool,
-    env: {} // Missing ALLOW_LEGACY_BOT_FALLBACK
-  });
+  const service = new BotRoutingService({ pool: mockPool, env: {} });
 
   await assert.rejects(
     async () => {
-      await service.resolveRoute('tenant-blocked-company', {}, { requestId: 'req-6' });
+      await service.resolveRoute(null, {}, { requestId: 'req-4' });
     },
     (err) => {
       assert.equal(err.code, 'BOT_NOT_CONFIGURED');
