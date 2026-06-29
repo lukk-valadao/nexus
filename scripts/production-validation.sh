@@ -60,17 +60,17 @@ REJ_REQ_ID=""
 cleanup() {
   echo -e "\n${YELLOW}🧹 Realizando limpeza de segurança...${RESET}"
   if [ -n "$REQ_ID" ]; then
-    docker exec -t "$DB_CONTAINER" psql -U "$DB_USER" -d "$DB_NAME" -c "DELETE FROM company_registration_requests WHERE id='$REQ_ID';" >/dev/null 2>&1 || true
+    docker exec -T "$DB_CONTAINER" psql -U "$DB_USER" -d "$DB_NAME" -c "DELETE FROM company_registration_requests WHERE id='$REQ_ID';" >/dev/null 2>&1 || true
   fi
   if [ -n "$REJ_REQ_ID" ]; then
-    docker exec -t "$DB_CONTAINER" psql -U "$DB_USER" -d "$DB_NAME" -c "DELETE FROM company_registration_requests WHERE id='$REJ_REQ_ID';" >/dev/null 2>&1 || true
+    docker exec -T "$DB_CONTAINER" psql -U "$DB_USER" -d "$DB_NAME" -c "DELETE FROM company_registration_requests WHERE id='$REJ_REQ_ID';" >/dev/null 2>&1 || true
   fi
-  docker exec -t "$DB_CONTAINER" psql -U "$DB_USER" -d "$DB_NAME" -c "DELETE FROM users WHERE email IN ('prod-ops-test@example.com', 'prod-reject-test@example.com');" >/dev/null 2>&1 || true
-  docker exec -t "$DB_CONTAINER" psql -U "$DB_USER" -d "$DB_NAME" -c "DELETE FROM companies WHERE slug IN ('prod-test-company', 'prod-reject-company');" >/dev/null 2>&1 || true
+  docker exec -T "$DB_CONTAINER" psql -U "$DB_USER" -d "$DB_NAME" -c "DELETE FROM users WHERE email IN ('prod-ops-test@example.com', 'prod-reject-test@example.com');" >/dev/null 2>&1 || true
+  docker exec -T "$DB_CONTAINER" psql -U "$DB_USER" -d "$DB_NAME" -c "DELETE FROM companies WHERE slug IN ('prod-test-company', 'prod-reject-company');" >/dev/null 2>&1 || true
   
   if [ -n "$ORIG_HASH" ]; then
     echo "Restaurando hash da senha original do superadmin..."
-    docker exec -t "$DB_CONTAINER" psql -U "$DB_USER" -d "$DB_NAME" -c "UPDATE users SET password_hash = '$ORIG_HASH' WHERE email = 'admin@lukk.com';" >/dev/null 2>&1 || true
+    docker exec -T "$DB_CONTAINER" psql -U "$DB_USER" -d "$DB_NAME" -c "UPDATE users SET password_hash = '$ORIG_HASH' WHERE email = 'admin@lukk.com';" >/dev/null 2>&1 || true
   fi
   echo -e "${GREEN}✅ Limpeza concluída.${RESET}"
 }
@@ -117,7 +117,7 @@ REQ_ID=$(echo "$SIGNUP_RES" | grep -o '"id":"[^"]*' | grep -o '[^"]*$' | head -n
 echo " - Solicitação de cadastro registrada com sucesso! ID: $REQ_ID"
 
 # Verify DB request state
-REQ_STATUS=$(docker exec -t "$DB_CONTAINER" psql -U "$DB_USER" -d "$DB_NAME" -t -A -c "SELECT status FROM company_registration_requests WHERE id='$REQ_ID';")
+REQ_STATUS=$(docker exec -T "$DB_CONTAINER" psql -U "$DB_USER" -d "$DB_NAME" -t -A -c "SELECT status FROM company_registration_requests WHERE id='$REQ_ID';")
 REQ_STATUS=$(echo "$REQ_STATUS" | tr -d '\r')
 if [ "$REQ_STATUS" != "pending_activation" ]; then
   echo -e "${RED}❌ Falha: DB registra status da solicitação como $REQ_STATUS (esperado: pending_activation).${RESET}"
@@ -126,9 +126,9 @@ fi
 echo " - Banco de dados confirma status pending_activation."
 
 # Verify no automated entities were created
-COMP_COUNT=$(docker exec -t "$DB_CONTAINER" psql -U "$DB_USER" -d "$DB_NAME" -t -A -c "SELECT count(*) FROM companies WHERE slug='prod-test-company';")
+COMP_COUNT=$(docker exec -T "$DB_CONTAINER" psql -U "$DB_USER" -d "$DB_NAME" -t -A -c "SELECT count(*) FROM companies WHERE slug='prod-test-company';")
 COMP_COUNT=$(echo "$COMP_COUNT" | tr -d '\r')
-USER_COUNT=$(docker exec -t "$DB_CONTAINER" psql -U "$DB_USER" -d "$DB_NAME" -t -A -c "SELECT count(*) FROM users WHERE email='prod-ops-test@example.com';")
+USER_COUNT=$(docker exec -T "$DB_CONTAINER" psql -U "$DB_USER" -d "$DB_NAME" -t -A -c "SELECT count(*) FROM users WHERE email='prod-ops-test@example.com';")
 USER_COUNT=$(echo "$USER_COUNT" | tr -d '\r')
 
 if [ "$COMP_COUNT" -ne 0 ] || [ "$USER_COUNT" -ne 0 ]; then
@@ -141,7 +141,7 @@ echo " - Isolamento inicial confirmado: Sem criação automática de empresas ou
 echo -e "\n${YELLOW}🔑 [Etapa 4] Testando aprovação manual pelo painel admin...${RESET}"
 
 # Retrieve original admin password hash
-ORIG_HASH=$(docker exec -t "$DB_CONTAINER" psql -U "$DB_USER" -d "$DB_NAME" -t -A -c "SELECT password_hash FROM users WHERE email='admin@lukk.com';")
+ORIG_HASH=$(docker exec -T "$DB_CONTAINER" psql -U "$DB_USER" -d "$DB_NAME" -t -A -c "SELECT password_hash FROM users WHERE email='admin@lukk.com';")
 ORIG_HASH=$(echo "$ORIG_HASH" | tr -d '\r')
 
 if [ -z "$ORIG_HASH" ]; then
@@ -150,7 +150,7 @@ if [ -z "$ORIG_HASH" ]; then
 fi
 
 # Set temporary known password hash for superadmin
-docker exec -t "$DB_CONTAINER" psql -U "$DB_USER" -d "$DB_NAME" -c "UPDATE users SET password_hash = '\$2b\$10\$HLrijPXcS7i6LtZdgyGwxOr5PVPzSFix9aLdxo2mTQe0kjO8EeZFC' WHERE email = 'admin@lukk.com';" >/dev/null
+docker exec -T "$DB_CONTAINER" psql -U "$DB_USER" -d "$DB_NAME" -c "UPDATE users SET password_hash = '\$2b\$10\$HLrijPXcS7i6LtZdgyGwxOr5PVPzSFix9aLdxo2mTQe0kjO8EeZFC' WHERE email = 'admin@lukk.com';" >/dev/null
 
 # Authenticate as superadmin
 LOGIN_RES=$(curl -s -X POST "http://localhost:$API_PORT/api/auth/login" \
@@ -176,7 +176,7 @@ fi
 echo " - Solicitação aprovada com sucesso!"
 
 # Verify request update in DB
-REQ_STATUS_POST=$(docker exec -t "$DB_CONTAINER" psql -U "$DB_USER" -d "$DB_NAME" -t -A -c "SELECT status FROM company_registration_requests WHERE id='$REQ_ID';")
+REQ_STATUS_POST=$(docker exec -T "$DB_CONTAINER" psql -U "$DB_USER" -d "$DB_NAME" -t -A -c "SELECT status FROM company_registration_requests WHERE id='$REQ_ID';")
 REQ_STATUS_POST=$(echo "$REQ_STATUS_POST" | tr -d '\r')
 if [ "$REQ_STATUS_POST" != "approved" ]; then
   echo -e "${RED}❌ Falha: DB registra status da solicitação como $REQ_STATUS_POST (esperado: approved).${RESET}"
@@ -185,7 +185,7 @@ fi
 echo " - Banco de dados confirma status aprovado."
 
 # Verify company was created
-COMP_ID=$(docker exec -t "$DB_CONTAINER" psql -U "$DB_USER" -d "$DB_NAME" -t -A -c "SELECT id FROM companies WHERE slug='prod-test-company';")
+COMP_ID=$(docker exec -T "$DB_CONTAINER" psql -U "$DB_USER" -d "$DB_NAME" -t -A -c "SELECT id FROM companies WHERE slug='prod-test-company';")
 COMP_ID=$(echo "$COMP_ID" | tr -d '\r')
 if [ -z "$COMP_ID" ]; then
   echo -e "${RED}❌ Falha: Empresa 'prod-test-company' não foi criada após a aprovação.${RESET}"
@@ -194,7 +194,7 @@ fi
 echo " - Empresa provisionada com sucesso (ID: $COMP_ID)."
 
 # Verify user was created
-USER_ID=$(docker exec -t "$DB_CONTAINER" psql -U "$DB_USER" -d "$DB_NAME" -t -A -c "SELECT id FROM users WHERE email='prod-ops-test@example.com';")
+USER_ID=$(docker exec -T "$DB_CONTAINER" psql -U "$DB_USER" -d "$DB_NAME" -t -A -c "SELECT id FROM users WHERE email='prod-ops-test@example.com';")
 USER_ID=$(echo "$USER_ID" | tr -d '\r')
 if [ -z "$USER_ID" ]; then
   echo -e "${RED}❌ Falha: Usuário gestor não foi criado após a aprovação.${RESET}"
@@ -203,7 +203,7 @@ fi
 echo " - Usuário gestor provisionado com sucesso (ID: $USER_ID)."
 
 # Confirm no bot_status or container was created automatically for the company
-BOT_COUNT=$(docker exec -t "$DB_CONTAINER" psql -U "$DB_USER" -d "$DB_NAME" -t -A -c "SELECT count(*) FROM bot_status WHERE company_id='$COMP_ID';")
+BOT_COUNT=$(docker exec -T "$DB_CONTAINER" psql -U "$DB_USER" -d "$DB_NAME" -t -A -c "SELECT count(*) FROM bot_status WHERE company_id='$COMP_ID';")
 BOT_COUNT=$(echo "$BOT_COUNT" | tr -d '\r')
 if [ "$BOT_COUNT" -ne 0 ]; then
   echo -e "${RED}❌ Falha: bot_status criado indevidamente para a nova empresa.${RESET}"
@@ -264,7 +264,7 @@ if [[ ! "$REJ_RES" =~ "success\":true" ]]; then
 fi
 
 # Verify in DB
-REJ_STATUS=$(docker exec -t "$DB_CONTAINER" psql -U "$DB_USER" -d "$DB_NAME" -t -A -c "SELECT status FROM company_registration_requests WHERE id='$REJ_REQ_ID';")
+REJ_STATUS=$(docker exec -T "$DB_CONTAINER" psql -U "$DB_USER" -d "$DB_NAME" -t -A -c "SELECT status FROM company_registration_requests WHERE id='$REJ_REQ_ID';")
 REJ_STATUS=$(echo "$REJ_STATUS" | tr -d '\r')
 if [ "$REJ_STATUS" != "rejected" ]; then
   echo -e "${RED}❌ Falha: DB registra status da solicitação como $REJ_STATUS (esperado: rejected).${RESET}"
@@ -277,6 +277,6 @@ echo -e "\n${YELLOW}📊 [Diagnóstico] Containers ativos no ambiente:${RESET}"
 docker ps --format "table {{.Names}}\t{{.Status}}\t{{.Ports}}"
 
 echo -e "\n${YELLOW}📊 [Diagnóstico] Registro de bot_status na base:${RESET}"
-docker exec -t "$DB_CONTAINER" psql -U "$DB_USER" -d "$DB_NAME" -c "SELECT id, status, company_id, bot_instance_id, enabled FROM bot_status;"
+docker exec -T "$DB_CONTAINER" psql -U "$DB_USER" -d "$DB_NAME" -c "SELECT id, status, company_id, bot_instance_id, enabled FROM bot_status;"
 
 echo -e "\n${GREEN}🎉 TODAS AS VALIDAÇÕES DA FASE 8.5 PASSARAM COM SUCESSO!${RESET}"
