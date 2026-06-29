@@ -70,6 +70,6 @@ jobs:
           docker compose up -d
           docker compose exec -T api npm run migrate:up
 
-          curl -f http://localhost:8101/health
-          curl -f http://localhost:8100/login
+          # 3. Validação pós-deploy da Fase 8.5
+          bash scripts/production-validation.sh
           EOF
