@@ -37,7 +37,13 @@ jobs:
           NEXUS_DEPLOY_PATH: ${{ secrets.NEXUS_DEPLOY_PATH }}
           NEXUS_DEPLOY_USER: ${{ secrets.NEXUS_DEPLOY_USER }}
         run: |
-          ssh -i ~/.ssh/nexus_deploy_key "$NEXUS_DEPLOY_USER@$NEXUS_DEPLOY_HOST" "export NEXUS_DEPLOY_PATH='$NEXUS_DEPLOY_PATH'; bash -s" <<'EOF' > vps-diagnostics.log
+          set -euo pipefail
+
+          test -n "$NEXUS_DEPLOY_HOST"
+          test -n "$NEXUS_DEPLOY_USER"
+          test -n "$NEXUS_DEPLOY_PATH"
+
+          ssh -i ~/.ssh/nexus_deploy_key "$NEXUS_DEPLOY_USER@$NEXUS_DEPLOY_HOST" "export NEXUS_DEPLOY_PATH='$NEXUS_DEPLOY_PATH'; bash -s" <<'EOF' |& tee vps-diagnostics.log
           set -euo pipefail
 
           cd "$NEXUS_DEPLOY_PATH"
@@ -102,18 +108,20 @@ jobs:
           bash scripts/production-validation.sh
           EOF
 
-      - name: Save and Commit Diagnostics
+      - name: Show VPS diagnostics
         if: always()
         run: |
-          mkdir -p docs/reports
-          cp vps-diagnostics.log docs/reports/vps-diagnostics.log || echo "No logs to copy"
           echo "=== VPS DIAGNOSTICS LOGS ==="
-          cat vps-diagnostics.log || echo "No logs to display"
-          git config --global user.name "GitHub Actions"
-          git config --global user.email "actions@github.com"
-          git add docs/reports/vps-diagnostics.log
-          git commit -m "chore: save vps diagnostics logs [skip ci]" || echo "No changes to commit"
-          git remote set-url origin git@github.com:lukk-valadao/nexus.git
-          eval $(ssh-agent -s)
-          ssh-add ~/.ssh/nexus_deploy_key
-          git push origin HEAD:diagnostics-run --force || echo "Push failed"
+          if [ -f vps-diagnostics.log ]; then
+            cat vps-diagnostics.log
+          else
+            echo "vps-diagnostics.log was not generated."
+          fi
+
+      - name: Upload VPS diagnostics artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vps-diagnostics
+          path: vps-diagnostics.log
+          if-no-files-found: ignore
