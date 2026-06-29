@@ -109,6 +109,7 @@ function buildRescheduledAppointmentMessage(appointment) {
 }
 
 const { BotDiscoveryService } = require('./botDiscoveryService');
+const { BotRoutingService } = require('./botRoutingService');
 
 class ProfessionalAppointmentNotificationService {
   constructor({ pool, fetchImpl = global.fetch, env = process.env, logger = console } = {}) {
@@ -117,6 +118,7 @@ class ProfessionalAppointmentNotificationService {
     this.env = env;
     this.logger = logger;
     this.botDiscoveryService = new BotDiscoveryService(this.pool);
+    this.botRoutingService = new BotRoutingService({ pool: this.pool, env: this.env, logger: this.logger });
   }
 
   isValidCompanyId(companyId) {
@@ -485,124 +487,7 @@ class ProfessionalAppointmentNotificationService {
       throw new Error('missing_admin_api_key');
     }
 
-    let targetUrl;
-    let resolvedInstance = null;
-    let routingSource = 'unavailable';
-
-    if (companyId) {
-      try {
-        resolvedInstance = await this.botDiscoveryService.resolveInstance(companyId, null, { enabledOnly: false });
-        
-        if (resolvedInstance) {
-          if (!resolvedInstance.enabled) {
-            this.logger.error?.('[ROUTING FAILURE] Target bot instance is disabled', this.buildRoutingLogContext(payload, {
-              botInstanceId: resolvedInstance.botInstanceId,
-              internalHost: resolvedInstance.internalHost || null,
-              internalPort: resolvedInstance.internalPort || null,
-              routingSource: 'tenant_registry',
-              requestId,
-            }));
-            throw new Error(`bot_instance_disabled:${resolvedInstance.botInstanceId}`);
-          }
-          if (resolvedInstance.stale) {
-            this.logger.error?.('[ROUTING FAILURE] Target bot instance is stale', {
-              ...this.buildRoutingLogContext(payload, {
-                botInstanceId: resolvedInstance.botInstanceId,
-                internalHost: resolvedInstance.internalHost || null,
-                internalPort: resolvedInstance.internalPort || null,
-                routingSource: 'tenant_registry',
-                requestId,
-              }),
-              lastHeartbeatAt: resolvedInstance.lastHeartbeatAt || null,
-            });
-            throw new Error(`bot_instance_stale:${resolvedInstance.botInstanceId}`);
-          }
-          if (!resolvedInstance.internalHost || !resolvedInstance.internalPort) {
-            this.logger.error?.('[ROUTING FAILURE] Target bot instance registry has invalid network config', this.buildRoutingLogContext(payload, {
-              botInstanceId: resolvedInstance.botInstanceId,
-              internalHost: resolvedInstance.internalHost || null,
-              internalPort: resolvedInstance.internalPort || null,
-              routingSource: 'tenant_registry',
-              requestId,
-            }));
-            throw new Error(`bot_instance_invalid_network_config:${resolvedInstance.botInstanceId}`);
-          }
-          targetUrl = `${resolvedInstance.internalBaseUrl}/internal/professional-notifications`;
-          routingSource = 'tenant_registry';
-          this.logger.info?.('[ROUTING SUCCESS] Resolved bot instance route dynamically', {
-            ...this.buildRoutingLogContext(payload, {
-              botInstanceId: resolvedInstance.botInstanceId,
-              internalHost: resolvedInstance.internalHost,
-              internalPort: resolvedInstance.internalPort,
-              routingSource,
-              requestId,
-            }),
-            targetUrl,
-          });
-        }
-      } catch (err) {
-        if (err.message.startsWith('bot_instance_')) {
-          throw err;
-        }
-        this.logger.error?.('[ROUTING FAILURE] Discovery error during professional notification resolution', {
-          ...this.buildRoutingLogContext(payload, {
-            routingSource: 'unavailable',
-            requestId,
-          }),
-          error: err.message,
-        });
-      }
-    }
-
-    if (!targetUrl) {
-      const envFallbackUrl = this.env.BOT_INTERNAL_URL || null;
-      const legacyFallbackAllowed = this.env.ALLOW_LEGACY_BOT_FALLBACK !== 'false';
-      const defaultFallbackUrl = legacyFallbackAllowed
-        ? 'http://bot:3010/internal/professional-notifications'
-        : null;
-
-      if (envFallbackUrl) {
-        targetUrl = envFallbackUrl;
-        routingSource = 'legacy_env';
-        this.logger.warn?.('[ROUTING FALLBACK] No bot instance registered for company. Using BOT_INTERNAL_URL legacy fallback', {
-          ...this.buildRoutingLogContext(payload, {
-            routingSource,
-            requestId,
-          }),
-          targetUrl,
-        });
-      } else if (defaultFallbackUrl) {
-        targetUrl = defaultFallbackUrl;
-        routingSource = 'legacy_default';
-        this.logger.warn?.('[ROUTING FALLBACK] No bot instance registered for company. Using hardcoded legacy fallback', {
-          ...this.buildRoutingLogContext(payload, {
-            routingSource,
-            requestId,
-          }),
-          targetUrl,
-        });
-      } else {
-        this.logger.error?.('[ROUTING FAILURE] Legacy fallback disabled and no tenant-aware bot instance is available', this.buildRoutingLogContext(payload, {
-          routingSource: 'unavailable',
-          requestId,
-        }));
-        this.logger.info?.('[ROUTING CONTROL] Hardcoded legacy fallback suppressed by ALLOW_LEGACY_BOT_FALLBACK=false', this.buildRoutingLogContext(payload, {
-          routingSource: 'unavailable',
-          requestId,
-        }));
-        throw new Error('no_bot_instance_registered');
-      }
-
-      if (!envFallbackUrl && routingSource === 'legacy_default') {
-        this.logger.warn?.('[ROUTING FALLBACK] BOT_INTERNAL_URL is unset. Falling back to hardcoded legacy endpoint', {
-          ...this.buildRoutingLogContext(payload, {
-            routingSource,
-            requestId,
-          }),
-          targetUrl,
-        });
-      }
-    }
+    const { targetUrl, resolvedInstance } = await this.botRoutingService.resolveRoute(companyId, payload, options);
 
     const response = await this.fetchImpl(targetUrl, {
       method: 'POST',

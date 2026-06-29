@@ -758,6 +758,7 @@ test('fallback legado usa BOT_INTERNAL_URL quando registry nao resolve e fallbac
       NOTIFICATION_PROVIDER: 'whatsapp',
       NODE_ENV: 'production',
       BOT_INTERNAL_URL: 'http://fallback-legacy-bot:9999/internal/professional-notifications',
+      ALLOW_LEGACY_BOT_FALLBACK: 'true',
     },
     fetchImpl: async (url, options) => {
       sentPayloads.push({ url, options });
