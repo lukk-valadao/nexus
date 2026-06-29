@@ -70,38 +70,34 @@ jobs:
           docker compose up -d
           docker compose exec -T api npm run migrate:up
 
-          # 3. Coletar diagnósticos da VPS e enviar de volta
-          echo "=== DIAGNOSTICO VPS ===" > docs/reports/vps-diagnostics.log
-          echo "Commit:" >> docs/reports/vps-diagnostics.log
-          git rev-parse HEAD >> docs/reports/vps-diagnostics.log
-          git status -sb >> docs/reports/vps-diagnostics.log
-          echo "=== CONTAINERS ===" >> docs/reports/vps-diagnostics.log
-          docker ps --format '{{.Names}}\t{{.Status}}\t{{.Ports}}' >> docs/reports/vps-diagnostics.log
-          echo "=== ROTAS LOCAIS ===" >> docs/reports/vps-diagnostics.log
-          curl -i http://localhost:8100/app/settings >> docs/reports/vps-diagnostics.log 2>&1 || true
-          curl -i http://localhost:8100/login >> docs/reports/vps-diagnostics.log 2>&1 || true
-          curl -i http://localhost:8101/health >> docs/reports/vps-diagnostics.log 2>&1 || true
-          echo "=== LOGS FRONTEND ===" >> docs/reports/vps-diagnostics.log
-          docker logs nexus-frontend-1 --tail=300 >> docs/reports/vps-diagnostics.log 2>&1 || true
-          echo "=== LOGS API ===" >> docs/reports/vps-diagnostics.log
-          docker logs nexus-api-1 --tail=500 >> docs/reports/vps-diagnostics.log 2>&1 || true
-          echo "=== LOGS WORKER ===" >> docs/reports/vps-diagnostics.log
-          docker logs nexus-worker-1 --tail=200 >> docs/reports/vps-diagnostics.log 2>&1 || true
-          echo "=== FILTRAGEM DE ERROS API ===" >> docs/reports/vps-diagnostics.log
-          docker logs nexus-api-1 --tail=500 | grep -Ei "settings|bot/status|tenant|JWT|forbidden|unauthorized|error|500|BOT_NOT_CONFIGURED|fallback" >> docs/reports/vps-diagnostics.log 2>&1 || true
-          echo "=== FILTRAGEM DE ERROS FRONTEND ===" >> docs/reports/vps-diagnostics.log
-          docker logs nexus-frontend-1 --tail=500 | grep -Ei "error|settings|fallback|not found|404" >> docs/reports/vps-diagnostics.log 2>&1 || true
-          echo "=== PRINTENV FRONTEND ===" >> docs/reports/vps-diagnostics.log
-          docker exec nexus-frontend-1 printenv | sort >> docs/reports/vps-diagnostics.log 2>&1 || true
-          echo "=== PRINTENV API ===" >> docs/reports/vps-diagnostics.log
-          docker exec nexus-api-1 printenv | sort | grep -Ei "API|FRONT|URL|CORS|BOT|LEGACY|ALLOW|NODE_ENV" >> docs/reports/vps-diagnostics.log 2>&1 || true
+          # 3. Coletar diagnósticos da VPS e disponibilizar no Nginx
+          echo "=== DIAGNOSTICO VPS ===" > vps-diagnostics.log
+          echo "Commit:" >> vps-diagnostics.log
+          git rev-parse HEAD >> vps-diagnostics.log
+          git status -sb >> vps-diagnostics.log
+          echo "=== CONTAINERS ===" >> vps-diagnostics.log
+          docker ps --format '{{.Names}}\t{{.Status}}\t{{.Ports}}' >> vps-diagnostics.log
+          echo "=== ROTAS LOCAIS ===" >> vps-diagnostics.log
+          curl -i http://localhost:8100/app/settings >> vps-diagnostics.log 2>&1 || true
+          curl -i http://localhost:8100/login >> vps-diagnostics.log 2>&1 || true
+          curl -i http://localhost:8101/health >> vps-diagnostics.log 2>&1 || true
+          echo "=== LOGS FRONTEND ===" >> vps-diagnostics.log
+          docker logs nexus-frontend-1 --tail=300 >> vps-diagnostics.log 2>&1 || true
+          echo "=== LOGS API ===" >> vps-diagnostics.log
+          docker logs nexus-api-1 --tail=500 >> vps-diagnostics.log 2>&1 || true
+          echo "=== LOGS WORKER ===" >> vps-diagnostics.log
+          docker logs nexus-worker-1 --tail=200 >> vps-diagnostics.log 2>&1 || true
+          echo "=== FILTRAGEM DE ERROS API ===" >> vps-diagnostics.log
+          docker logs nexus-api-1 --tail=500 | grep -Ei "settings|bot/status|tenant|JWT|forbidden|unauthorized|error|500|BOT_NOT_CONFIGURED|fallback" >> vps-diagnostics.log 2>&1 || true
+          echo "=== FILTRAGEM DE ERROS FRONTEND ===" >> vps-diagnostics.log
+          docker logs nexus-frontend-1 --tail=500 | grep -Ei "error|settings|fallback|not found|404" >> vps-diagnostics.log 2>&1 || true
+          echo "=== PRINTENV FRONTEND ===" >> vps-diagnostics.log
+          docker exec nexus-frontend-1 printenv | sort >> vps-diagnostics.log 2>&1 || true
+          echo "=== PRINTENV API ===" >> vps-diagnostics.log
+          docker exec nexus-api-1 printenv | sort | grep -Ei "API|FRONT|URL|CORS|BOT|LEGACY|ALLOW|NODE_ENV" >> vps-diagnostics.log 2>&1 || true
 
-          # Push logs back to repository
-          git config user.name "VPS Deploy Diagnostics"
-          git config user.email "deploy-vps@lukk.com"
-          git add docs/reports/vps-diagnostics.log
-          git commit -m "chore: save vps diagnostics logs [skip ci]" || true
-          git push origin production || true
+          # Copiar diagnóstico para o container do frontend para download público
+          docker cp vps-diagnostics.log nexus-frontend-1:/usr/share/nginx/html/vps-diagnostics.txt || true
 
           # 4. Validação pós-deploy da Fase 8.5
           bash scripts/production-validation.sh
