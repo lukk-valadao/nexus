@@ -10,6 +10,8 @@ jobs:
   deploy:
     name: Deploy to Production VPS
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -35,7 +37,7 @@ jobs:
           NEXUS_DEPLOY_PATH: ${{ secrets.NEXUS_DEPLOY_PATH }}
           NEXUS_DEPLOY_USER: ${{ secrets.NEXUS_DEPLOY_USER }}
         run: |
-          ssh -i ~/.ssh/nexus_deploy_key "$NEXUS_DEPLOY_USER@$NEXUS_DEPLOY_HOST" <<EOF
+          ssh -i ~/.ssh/nexus_deploy_key "$NEXUS_DEPLOY_USER@$NEXUS_DEPLOY_HOST" <<'EOF' > vps-diagnostics.log
           set -euo pipefail
 
           cd "$NEXUS_DEPLOY_PATH"
@@ -50,12 +52,12 @@ jobs:
           DB_USER="nexus"
           DB_NAME="nexus_data"
           if [ -f .env.api ]; then
-            DB_USER=\$(grep '^DB_USER=' .env.api | cut -d '=' -f 2 || echo "nexus")
-            DB_NAME=\$(grep '^DB_NAME=' .env.api | cut -d '=' -f 2 || echo "nexus_data")
+            DB_USER=$(grep '^DB_USER=' .env.api | cut -d '=' -f 2 || echo "nexus")
+            DB_NAME=$(grep '^DB_NAME=' .env.api | cut -d '=' -f 2 || echo "nexus_data")
           fi
-          DB_CONTAINER=\$(docker ps --format '{{.Names}}' | grep -E 'db-1|database' | head -n 1)
-          if [ -n "\$DB_CONTAINER" ]; then
-            docker exec "\$DB_CONTAINER" pg_dump -U "\$DB_USER" -d "\$DB_NAME" > "backups/backup_pre_deploy_\$(date +%Y%m%d_%H%M%S).sql"
+          DB_CONTAINER=$(docker ps --format '{{.Names}}' | grep -E 'db-1|database' | head -n 1)
+          if [ -n "$DB_CONTAINER" ]; then
+            docker exec "$DB_CONTAINER" pg_dump -U "$DB_USER" -d "$DB_NAME" > "backups/backup_pre_deploy_$(date +%Y%m%d_%H%M%S).sql"
             echo "Backup concluído com sucesso."
           else
             echo "Aviso: Container de banco de dados não encontrado, pulando backup."
@@ -70,35 +72,43 @@ jobs:
           docker compose up -d
           docker compose exec -T api npm run migrate:up
 
-          # 3. Coletar diagnósticos da VPS e disponibilizar no Nginx
-          echo "=== DIAGNOSTICO VPS ===" > vps-diagnostics.log
-          echo "Commit:" >> vps-diagnostics.log
-          git rev-parse HEAD >> vps-diagnostics.log
-          git status -sb >> vps-diagnostics.log
-          echo "=== CONTAINERS ===" >> vps-diagnostics.log
-          docker ps --format '{{.Names}}\t{{.Status}}\t{{.Ports}}' >> vps-diagnostics.log
-          echo "=== ROTAS LOCAIS ===" >> vps-diagnostics.log
-          curl -i http://localhost:8100/app/settings >> vps-diagnostics.log 2>&1 || true
-          curl -i http://localhost:8100/login >> vps-diagnostics.log 2>&1 || true
-          curl -i http://localhost:8101/health >> vps-diagnostics.log 2>&1 || true
-          echo "=== LOGS FRONTEND ===" >> vps-diagnostics.log
-          docker logs nexus-frontend-1 --tail=300 >> vps-diagnostics.log 2>&1 || true
-          echo "=== LOGS API ===" >> vps-diagnostics.log
-          docker logs nexus-api-1 --tail=500 >> vps-diagnostics.log 2>&1 || true
-          echo "=== LOGS WORKER ===" >> vps-diagnostics.log
-          docker logs nexus-worker-1 --tail=200 >> vps-diagnostics.log 2>&1 || true
-          echo "=== FILTRAGEM DE ERROS API ===" >> vps-diagnostics.log
-          docker logs nexus-api-1 --tail=500 | grep -Ei "settings|bot/status|tenant|JWT|forbidden|unauthorized|error|500|BOT_NOT_CONFIGURED|fallback" >> vps-diagnostics.log 2>&1 || true
-          echo "=== FILTRAGEM DE ERROS FRONTEND ===" >> vps-diagnostics.log
-          docker logs nexus-frontend-1 --tail=500 | grep -Ei "error|settings|fallback|not found|404" >> vps-diagnostics.log 2>&1 || true
-          echo "=== PRINTENV FRONTEND ===" >> vps-diagnostics.log
-          docker exec nexus-frontend-1 printenv | sort >> vps-diagnostics.log 2>&1 || true
-          echo "=== PRINTENV API ===" >> vps-diagnostics.log
-          docker exec nexus-api-1 printenv | sort | grep -Ei "API|FRONT|URL|CORS|BOT|LEGACY|ALLOW|NODE_ENV" >> vps-diagnostics.log 2>&1 || true
-
-          # Copiar diagnóstico para o container do frontend para download público
-          docker cp vps-diagnostics.log nexus-frontend-1:/usr/share/nginx/html/vps-diagnostics.txt || true
+          # 3. Coletar diagnósticos da VPS e imprimir na saída
+          echo "=== DIAGNOSTICO VPS ==="
+          echo "Commit:"
+          git rev-parse HEAD
+          git status -sb
+          echo "=== CONTAINERS ==="
+          docker ps --format '{{.Names}}\t{{.Status}}\t{{.Ports}}'
+          echo "=== ROTAS LOCAIS ==="
+          curl -i http://localhost:8100/app/settings 2>&1 || true
+          curl -i http://localhost:8100/login 2>&1 || true
+          curl -i http://localhost:8101/health 2>&1 || true
+          echo "=== LOGS FRONTEND ==="
+          docker logs nexus-frontend-1 --tail=300 2>&1 || true
+          echo "=== LOGS API ==="
+          docker logs nexus-api-1 --tail=500 2>&1 || true
+          echo "=== LOGS WORKER ==="
+          docker logs nexus-worker-1 --tail=200 2>&1 || true
+          echo "=== FILTRAGEM DE ERROS API ==="
+          docker logs nexus-api-1 --tail=500 | grep -Ei "settings|bot/status|tenant|JWT|forbidden|unauthorized|error|500|BOT_NOT_CONFIGURED|fallback" 2>&1 || true
+          echo "=== FILTRAGEM DE ERROS FRONTEND ==="
+          docker logs nexus-frontend-1 --tail=500 | grep -Ei "error|settings|fallback|not found|404" 2>&1 || true
+          echo "=== PRINTENV FRONTEND ==="
+          docker exec nexus-frontend-1 printenv | sort 2>&1 || true
+          echo "=== PRINTENV API ==="
+          docker exec nexus-api-1 printenv | sort | grep -Ei "API|FRONT|URL|CORS|BOT|LEGACY|ALLOW|NODE_ENV" 2>&1 || true
 
           # 4. Validação pós-deploy da Fase 8.5
           bash scripts/production-validation.sh
           EOF
+
+      - name: Save and Commit Diagnostics
+        if: always()
+        run: |
+          mkdir -p docs/reports
+          cp vps-diagnostics.log docs/reports/vps-diagnostics.log || echo "No logs to copy"
+          git config --global user.name "GitHub Actions"
+          git config --global user.email "actions@github.com"
+          git add docs/reports/vps-diagnostics.log
+          git commit -m "chore: save vps diagnostics logs [skip ci]" || echo "No changes to commit"
+          git push origin production || echo "Push failed"
