@@ -85,9 +85,17 @@ Se `git status` mostrar alterações locais ou conflito, pare e resolva antes de
 Para deploy com protecao do ShadowSec, confirme que as variaveis obrigatorias do backend estao definidas no `.env` da VPS.
 
 ```bash
-docker compose build --no-cache frontend
-docker compose build api bot
-docker compose up -d
+COMPOSE_ARGS="-f docker-compose.yml"
+
+# Se o ambiente alvo inclui bots tenant-aware definidos em compose complementar,
+# inclua também o arquivo correspondente antes de usar --remove-orphans.
+COMPOSE_ARGS="-f docker-compose.yml -f docker-compose.bot-lab.yml"
+
+docker compose $COMPOSE_ARGS build --no-cache frontend
+docker compose $COMPOSE_ARGS build api worker
+docker compose $COMPOSE_ARGS config
+./scripts/check-no-legacy-bot.sh $COMPOSE_ARGS
+docker compose $COMPOSE_ARGS up -d --remove-orphans
 ```
 
 Não use:
@@ -111,7 +119,7 @@ Validar no navegador:
 
 - [ ] Branch em produção correta
 - [ ] Commit atualizado
-- [ ] Containers `api`, `frontend`, `bot` e `db` ativos
+- [ ] Containers `api`, `worker`, `frontend`, `redis` e `db` ativos
 - [ ] Volume `vkbot_pgdata` preservado
 - [ ] PostgreSQL ativo e saudável
 - [ ] Frontend acessível em `8000`
@@ -123,7 +131,7 @@ Validar no navegador:
 
 - Se houver modificações locais no repositório, não faça `git pull` sem salvar ou commitar essas alterações.
 - Nao alterar `.env` salvo necessidade real, mas garanta que as credenciais e segredos obrigatorios do backend estejam definidos em producao.
-- Se o bot estiver parado, `docker compose up -d` deve reiniciá-lo junto com os demais serviços.
+- O container legado `nexus-bot-1` foi removido. O compose principal não deve recriar o serviço `bot`.
 - Se algum container falhar, use `docker compose logs --tail=100` para diagnosticar antes de agir.
 - `.env` real deve ficar apenas na VPS; no Git use apenas `.env.example`.
 
@@ -147,9 +155,14 @@ git ls-files | grep -E '^\.env$|frontend/\.env$'
 
 git pull origin master
 
-docker compose build --no-cache frontend
-docker compose build api bot
-docker compose up -d
+COMPOSE_ARGS="-f docker-compose.yml"
+COMPOSE_ARGS="-f docker-compose.yml -f docker-compose.bot-lab.yml"
+
+docker compose $COMPOSE_ARGS build --no-cache frontend
+docker compose $COMPOSE_ARGS build api worker
+docker compose $COMPOSE_ARGS config
+./scripts/check-no-legacy-bot.sh $COMPOSE_ARGS
+docker compose $COMPOSE_ARGS up -d --remove-orphans
 
 docker compose ps
 docker compose logs --tail=100

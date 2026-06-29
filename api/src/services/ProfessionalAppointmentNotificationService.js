@@ -501,31 +501,6 @@ class ProfessionalAppointmentNotificationService {
           }),
           targetUrl,
         });
-      } else if (routingSource === 'legacy_env') {
-        this.logger.warn?.('[ROUTING FALLBACK] No bot instance registered for company. Using BOT_INTERNAL_URL legacy fallback', {
-          ...this.buildRoutingLogContext(payload, {
-            routingSource,
-            requestId,
-          }),
-          targetUrl,
-        });
-      } else if (routingSource === 'legacy_default') {
-        this.logger.warn?.('[ROUTING FALLBACK] No bot instance registered for company. Using hardcoded legacy fallback', {
-          ...this.buildRoutingLogContext(payload, {
-            routingSource,
-            requestId,
-          }),
-          targetUrl,
-        });
-        if (!this.env.BOT_INTERNAL_URL) {
-          this.logger.warn?.('[ROUTING FALLBACK] BOT_INTERNAL_URL is unset. Falling back to hardcoded legacy endpoint', {
-            ...this.buildRoutingLogContext(payload, {
-              routingSource,
-              requestId,
-            }),
-            targetUrl,
-          });
-        }
       }
 
       const response = await this.fetchImpl(targetUrl, {
@@ -573,11 +548,7 @@ class ProfessionalAppointmentNotificationService {
           requestId,
         }));
       } else if (err.code === 'BOT_NOT_CONFIGURED') {
-        this.logger.error?.('[ROUTING FAILURE] Legacy fallback disabled and no tenant-aware bot instance is available', this.buildRoutingLogContext(payload, {
-          routingSource,
-          requestId,
-        }));
-        this.logger.info?.('[ROUTING CONTROL] Hardcoded legacy fallback suppressed by ALLOW_LEGACY_BOT_FALLBACK=false', this.buildRoutingLogContext(payload, {
+        this.logger.error?.('[ROUTING FAILURE] No tenant-aware bot instance is available for this company', this.buildRoutingLogContext(payload, {
           routingSource,
           requestId,
         }));

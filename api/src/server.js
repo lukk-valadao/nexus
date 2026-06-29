@@ -1019,14 +1019,11 @@ async function invalidateBotSettingsCache(companyId, requestId = null) {
                 requestId,
             });
         } else {
-            const internalPort = Number(process.env.BOT_INTERNAL_PORT || 3010);
-            targetUrl = `http://bot:${internalPort}/internal/settings/cache/invalidate`;
-            fallbackUsed = true;
-            console.warn('[ROUTING FALLBACK] No bot instance registered for company. Using legacy fallback', {
+            console.error('[ROUTING FAILURE] No tenant-aware bot instance is available for settings cache invalidation', {
                 companyId,
-                targetUrl,
                 requestId,
             });
+            return;
         }
     } catch (discoveryError) {
         console.error('[ROUTING FAILURE] Discovery error during settings invalidation resolution', {
@@ -1034,9 +1031,7 @@ async function invalidateBotSettingsCache(companyId, requestId = null) {
             error: discoveryError.message,
             requestId,
         });
-        const internalPort = Number(process.env.BOT_INTERNAL_PORT || 3010);
-        targetUrl = `http://bot:${internalPort}/internal/settings/cache/invalidate`;
-        fallbackUsed = true;
+        return;
     }
 
     try {

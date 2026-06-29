@@ -45,31 +45,10 @@ class BotRoutingService {
     }
 
     if (!targetUrl) {
-      const legacyFallbackAllowed = this.env.ALLOW_LEGACY_BOT_FALLBACK === 'true';
-      const envFallbackUrl = this.env.BOT_INTERNAL_URL || null;
-
-      if (!legacyFallbackAllowed) {
-        const err = new Error('no_bot_instance_registered: BOT_NOT_CONFIGURED');
-        err.code = 'BOT_NOT_CONFIGURED';
-        err.statusCode = 400;
-        throw err;
-      }
-
-      const isRunningTests = process.env.NODE_ENV === 'test' || process.argv.some(arg => arg.includes('test'));
-      if (!isRunningTests) {
-        this.logger.warn?.('[DEPRECATION WARNING] Attempting to use legacy bot fallback path. Support for legacy bot will be retired in Phase 8.6.', {
-          companyId,
-          requestId,
-        });
-      }
-
-      if (envFallbackUrl) {
-        targetUrl = envFallbackUrl;
-        routingSource = 'legacy_env';
-      } else {
-        targetUrl = 'http://bot:3010/internal/professional-notifications';
-        routingSource = 'legacy_default';
-      }
+      const err = new Error('no_bot_instance_registered: BOT_NOT_CONFIGURED');
+      err.code = 'BOT_NOT_CONFIGURED';
+      err.statusCode = 400;
+      throw err;
     }
 
     return {
