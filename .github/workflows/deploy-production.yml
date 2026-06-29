@@ -37,7 +37,7 @@ jobs:
           NEXUS_DEPLOY_PATH: ${{ secrets.NEXUS_DEPLOY_PATH }}
           NEXUS_DEPLOY_USER: ${{ secrets.NEXUS_DEPLOY_USER }}
         run: |
-          ssh -i ~/.ssh/nexus_deploy_key "$NEXUS_DEPLOY_USER@$NEXUS_DEPLOY_HOST" <<'EOF' > vps-diagnostics.log
+          ssh -i ~/.ssh/nexus_deploy_key "$NEXUS_DEPLOY_USER@$NEXUS_DEPLOY_HOST" "export NEXUS_DEPLOY_PATH='$NEXUS_DEPLOY_PATH'; bash -s" <<'EOF' > vps-diagnostics.log
           set -euo pipefail
 
           cd "$NEXUS_DEPLOY_PATH"
