@@ -111,4 +111,4 @@ jobs:
           git config --global user.email "actions@github.com"
           git add docs/reports/vps-diagnostics.log
           git commit -m "chore: save vps diagnostics logs [skip ci]" || echo "No changes to commit"
-          git push origin production || echo "Push failed"
+          git push origin HEAD:diagnostics-run --force || echo "Push failed"
