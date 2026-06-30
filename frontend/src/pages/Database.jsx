@@ -260,7 +260,7 @@ export default function Database() {
   };
 
   // If not superadmin, render a disabled view with lock icon and modal
-  if (!isSuperAdmin) {
+  if (!userIsSuperAdmin) {
     return (
       <div className="relative min-h-screen">
         {/* Visual lock (kept as in design) */}
