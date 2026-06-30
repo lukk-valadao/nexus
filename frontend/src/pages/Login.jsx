@@ -1,13 +1,33 @@
 import { useState } from 'react';
+import { useEffect } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { Link } from 'react-router-dom';
 import { Lock, User, AlertCircle, RefreshCw } from 'lucide-react';
-import { DASHBOARD_HOME, login } from '../api';
+import { DASHBOARD_HOME } from '../api';
+import { useAuth } from '../auth/AuthContext';
 
 export default function Login() {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const { login } = useAuth();
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    const params = new URLSearchParams(location.search);
+    const reason = params.get('reason');
+
+    if (reason === 'session-invalid') {
+      setError('Sessão inválida ou expirada. Faça login novamente.');
+      return;
+    }
+
+    if (reason === 'auth-required') {
+      setError('Faça login para acessar o painel administrativo.');
+    }
+  }, [location.search]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -21,7 +41,7 @@ export default function Login() {
 
     try {
       await login(identifier, password);
-      window.location.href = DASHBOARD_HOME;
+      navigate(DASHBOARD_HOME, { replace: true });
     } catch (err) {
       setError(err.message);
       setLoading(false);

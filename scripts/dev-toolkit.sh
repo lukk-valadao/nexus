@@ -1,7 +1,7 @@
 #!/bin/bash
 # ==========================================================
 #    🛠️  Nexus - Utilitário Master do Desenvolvedor
-#    Versão 3.0 - Commercial & Distribution Ready
+#    Versão 2.3.9 - Commercial & Distribution Ready
 # ==========================================================
 
 # Caminhos base

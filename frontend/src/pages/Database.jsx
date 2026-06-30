@@ -16,7 +16,9 @@ import {
   SearchCode,
   ArrowRight
 } from 'lucide-react';
-import { API_URL, fetchWithAuth, getCurrentUser } from '../api';
+import { API_URL, fetchWithAuth } from '../api';
+import { useAuth } from '../auth/AuthContext';
+import { isSuperAdmin } from '../auth/roles';
 import AlertModal from '../components/AlertModal';
 import { Lock } from 'lucide-react';
 
@@ -29,10 +31,10 @@ export default function Database() {
   const [pagination, setPagination] = useState({ page: 1, limit: 20, total: 0, totalPages: 0 });
   const [loading, setLoading] = useState(false);
   // Access control state
-  const currentUser = getCurrentUser();
-  const isSuperAdmin = currentUser?.role === 'superadmin';
-  const [showAccessModal, setShowAccessModal] = useState(!isSuperAdmin);
-  const [showWarningModal, setShowWarningModal] = useState(isSuperAdmin);
+  const { user: currentUser } = useAuth();
+  const userIsSuperAdmin = isSuperAdmin(currentUser);
+  const [showAccessModal, setShowAccessModal] = useState(!userIsSuperAdmin);
+  const [showWarningModal, setShowWarningModal] = useState(userIsSuperAdmin);
 
   const handleToggleBoolean = async (row, column, currentVal) => {
     try {
@@ -64,8 +66,8 @@ export default function Database() {
   useEffect(() => {
     fetchTables();
     // Show warning modal only once when superadmin opens the page
-    if (isSuperAdmin) setShowWarningModal(true);
-  }, []);
+    if (userIsSuperAdmin) setShowWarningModal(true);
+  }, [userIsSuperAdmin]);
 
   // Fetch table data when selectedTable or page changes
   useEffect(() => {
@@ -258,7 +260,7 @@ export default function Database() {
   };
 
   // If not superadmin, render a disabled view with lock icon and modal
-  if (!isSuperAdmin) {
+  if (!userIsSuperAdmin) {
     return (
       <div className="relative min-h-screen">
         {/* Visual lock (kept as in design) */}

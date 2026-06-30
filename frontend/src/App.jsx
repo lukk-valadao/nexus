@@ -16,7 +16,10 @@ import SoundNotification from './components/SoundNotification';
 import LandingPage from './pages/LandingPage';
 import Signup from './pages/Signup';
 import RegistrationRequests from './pages/RegistrationRequests';
-import { DASHBOARD_HOME, getCurrentUser } from './api';
+import { DASHBOARD_HOME } from './api';
+import { useAuth } from './auth/AuthContext';
+
+const SESSION_INVALID_REASON = 'session-invalid';
 
 function ShadowSecGuard({ unlocked, onRequireAccess, children }) {
   useEffect(() => {
@@ -40,6 +43,7 @@ function ShadowSecGuard({ unlocked, onRequireAccess, children }) {
 function AppShell() {
   const location = useLocation();
   const navigate = useNavigate();
+  const { user, companyId } = useAuth();
   const [shadowSecUnlocked, setShadowSecUnlocked] = useState(false);
   const [showShadowSecModal, setShowShadowSecModal] = useState(false);
 
@@ -79,7 +83,19 @@ function AppShell() {
       <SoundNotification />
       <Sidebar />
       <main className="flex-1 overflow-y-auto p-8">
-        <div className="mb-6 flex justify-end">
+        <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+          <div className="rounded-2xl border border-[#262626] bg-[#0f0f0f] px-4 py-3">
+            <p className="text-[10px] font-black uppercase tracking-[0.2em] text-neutral-500">Sessão autenticada</p>
+            <div className="mt-2 flex flex-wrap items-center gap-3 text-sm">
+              <span className="font-semibold text-white">{user?.name || 'Usuário autenticado'}</span>
+              {companyId && (
+                <span className="rounded-full border border-emerald-500/25 bg-emerald-500/10 px-3 py-1 text-[10px] font-black uppercase tracking-[0.2em] text-emerald-300">
+                  Tenant {companyId}
+                </span>
+              )}
+            </div>
+          </div>
+
           <button
             type="button"
             onClick={openShadowSecModal}
@@ -149,19 +165,59 @@ function AppShadowSecRoute() {
 }
 
 function LegacyAppRedirect({ to }) {
-  const user = getCurrentUser();
-  return <Navigate to={user ? to : '/login'} replace />;
+  const { isAuthenticated, isLoading, companyId } = useAuth();
+
+  if (isLoading) {
+    return null;
+  }
+
+  return <Navigate to={isAuthenticated && companyId ? to : `/login?reason=${SESSION_INVALID_REASON}`} replace />;
+}
+
+function AuthGate({ children }) {
+  const { isAuthenticated, isLoading, companyId, isInvalid } = useAuth();
+
+  if (isLoading) {
+    return (
+      <div className="min-h-screen bg-[#06070a] flex items-center justify-center text-neutral-400">
+        Validando sessão...
+      </div>
+    );
+  }
+
+  if (isInvalid || !isAuthenticated || !companyId) {
+    const reason = isInvalid || (isAuthenticated && !companyId) ? SESSION_INVALID_REASON : 'auth-required';
+    return <Navigate to={`/login?reason=${reason}`} replace />;
+  }
+
+  return children;
+}
+
+function GuestGate({ children }) {
+  const { isAuthenticated, isLoading, companyId } = useAuth();
+
+  if (isLoading) {
+    return (
+      <div className="min-h-screen bg-[#06070a] flex items-center justify-center text-neutral-400">
+        Carregando sessão...
+      </div>
+    );
+  }
+
+  if (isAuthenticated && companyId) {
+    return <Navigate to={DASHBOARD_HOME} replace />;
+  }
+
+  return children;
 }
 
 export default function App() {
-  const user = getCurrentUser();
-
   return (
     <Routes>
-      <Route path="/" element={user ? <Navigate to={DASHBOARD_HOME} replace /> : <LandingPage />} />
-      <Route path="/login" element={user ? <Navigate to={DASHBOARD_HOME} replace /> : <Login />} />
-      <Route path="/signup" element={user ? <Navigate to={DASHBOARD_HOME} replace /> : <Signup />} />
-      <Route path="/app" element={user ? <AppShell /> : <Navigate to="/login" replace />}>
+      <Route path="/" element={<GuestGate><LandingPage /></GuestGate>} />
+      <Route path="/login" element={<GuestGate><Login /></GuestGate>} />
+      <Route path="/signup" element={<GuestGate><Signup /></GuestGate>} />
+      <Route path="/app" element={<AuthGate><AppShell /></AuthGate>}>
         <Route index element={<Dashboard />} />
         <Route path="dashboard" element={<Navigate to={DASHBOARD_HOME} replace />} />
         <Route path="appointments" element={<Appointments />} />
@@ -198,7 +254,17 @@ export default function App() {
       <Route path="/gallery" element={<LegacyAppRedirect to="/app/gallery" />} />
       <Route path="/registration-requests" element={<LegacyAppRedirect to="/app/admin/registration-requests" />} />
       <Route path="/shadowsec" element={<LegacyAppRedirect to="/app/shadowsec" />} />
-      <Route path="*" element={<Navigate to={user ? DASHBOARD_HOME : '/'} replace />} />
+      <Route path="*" element={<AuthFallbackRedirect />} />
     </Routes>
   );
+}
+
+function AuthFallbackRedirect() {
+  const { isAuthenticated, isLoading, companyId } = useAuth();
+
+  if (isLoading) {
+    return null;
+  }
+
+  return <Navigate to={isAuthenticated && companyId ? DASHBOARD_HOME : '/'} replace />;
 }

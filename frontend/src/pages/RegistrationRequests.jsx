@@ -14,7 +14,9 @@ import {
   UserRound,
   XCircle,
 } from 'lucide-react';
-import { API_URL, fetchWithAuth, getCurrentUser, isAdminLike } from '../api';
+import { API_URL, fetchWithAuth } from '../api';
+import { useAuth } from '../auth/AuthContext';
+import { canAccessAdminPanel, getUserRole } from '../auth/roles';
 
 const emptyApprovalForm = {
   temporaryPassword: '',
@@ -185,8 +187,8 @@ function ActionModal({
 }
 
 export default function RegistrationRequests() {
-  const currentUser = getCurrentUser();
-  const allowed = isAdminLike(currentUser);
+  const { user: currentUser } = useAuth();
+  const allowed = canAccessAdminPanel(currentUser);
   const [requests, setRequests] = useState([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -334,7 +336,7 @@ export default function RegistrationRequests() {
             </div>
           </div>
           <p className="mt-5 max-w-2xl text-sm leading-7 text-neutral-300">
-            Esta área administrativa está disponível apenas para usuários com role `admin` ou `superadmin`.
+            Esta área administrativa está disponível apenas para perfis visuais administrativos (`company_admin` ou `superadmin`).
           </p>
         </div>
       </div>
@@ -374,7 +376,7 @@ export default function RegistrationRequests() {
           </div>
           <div className="rounded-3xl border border-white/8 bg-black/20 p-5">
             <p className="text-[11px] uppercase tracking-[0.22em] text-neutral-500">Seu acesso</p>
-            <p className="mt-3 text-lg font-black uppercase text-emerald-200">{currentUser?.role || '-'}</p>
+            <p className="mt-3 text-lg font-black uppercase text-emerald-200">{getUserRole(currentUser) || '-'}</p>
           </div>
         </div>
 

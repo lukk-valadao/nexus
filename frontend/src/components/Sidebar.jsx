@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
 import { NavLink } from 'react-router-dom';
 import { LayoutDashboard, Users, MessageSquareText, Settings, Database, Calendar, DollarSign, Image, LogOut, User, Lock, ClipboardList } from 'lucide-react';
-import { API_URL, fetchWithAuth, logout, getCurrentUser, isAdminLike } from '../api';
+import { API_URL, fetchWithAuth } from '../api';
+import { useAuth } from '../auth/AuthContext';
+import { canAccessAdminPanel, getUserRole } from '../auth/roles';
 
 import { clsx } from 'clsx';
 import { twMerge } from 'tailwind-merge';
@@ -12,7 +14,8 @@ function cx(...inputs) {
 
 export function Sidebar() {
   const [logo, setLogo] = useState("/logo-full.png");
-  const currentUser = getCurrentUser();
+  const [companyName, setCompanyName] = useState('');
+  const { user, companyId, logout, isInvalid } = useAuth();
 
   useEffect(() => {
     fetchWithAuth(`${API_URL}/api/settings`)
@@ -26,6 +29,13 @@ export function Sidebar() {
         if (logoUrl) {
           setLogo(`${API_URL.replace('/api', '')}${logoUrl}`);
         }
+
+        const resolvedCompanyName = d.company?.empresa?.nome ||
+          d.company?.principal?.nome ||
+          d.company?.principal?.empresa?.nome ||
+          '';
+
+        setCompanyName(resolvedCompanyName);
       })
       .catch(e => console.error('Erro ao carregar logo no sidebar:', e));
   }, []);
@@ -37,7 +47,7 @@ export function Sidebar() {
     { to: '/app/leads', icon: Users, label: 'Mensagens' },
 
     { to: '/app/flows', icon: MessageSquareText, label: 'Fluxos & Respostas' },
-    ...(isAdminLike(currentUser) ? [{ to: '/app/admin/registration-requests', icon: ClipboardList, label: 'Solicitações' }] : []),
+    ...(canAccessAdminPanel(user) ? [{ to: '/app/admin/registration-requests', icon: ClipboardList, label: 'Solicitações' }] : []),
     { to: '/app/database', icon: Database, label: 'Banco de Dados', locked: true },
     { to: '/app/gallery', icon: Image, label: 'Galeria de Cortes' },
     { to: '/app/settings', icon: Settings, label: 'Configurações' },
@@ -74,15 +84,31 @@ export function Sidebar() {
       </nav>
 
       <div className="mt-auto p-4 space-y-4">
+      {isInvalid && (
+        <div className="rounded-2xl border border-red-500/20 bg-red-500/10 p-4">
+          <p className="text-[10px] font-black uppercase tracking-[0.2em] text-red-300">Sessão inválida</p>
+          <p className="mt-2 text-xs leading-5 text-red-200">Sessão inválida ou expirada. Faça login novamente.</p>
+        </div>
+      )}
+
       {/* Card do Usuário Logado */}
-      {currentUser && (
+      {user && (
         <div className="p-4 bg-[#121212] rounded-2xl border border-[#262626] flex items-center gap-3">
           <div className="w-10 h-10 rounded-full bg-emerald-500/20 flex items-center justify-center border border-emerald-500/30">
             <User className="w-5 h-5 text-emerald-400" />
           </div>
           <div className="flex-1 min-w-0">
-            <p className="text-xs font-black text-white truncate uppercase tracking-tighter">{currentUser.name}</p>
-            <p className="text-[9px] text-neutral-400 uppercase font-bold tracking-widest">{currentUser.role}</p>
+            <p className="text-xs font-black text-white truncate uppercase tracking-tighter">{user.name || 'Usuário autenticado'}</p>
+            <p className="text-[9px] text-neutral-400 uppercase font-bold tracking-widest">{getUserRole(user)}</p>
+            {companyName ? (
+              <p className="mt-2 text-[10px] text-emerald-300 font-bold uppercase tracking-[0.16em] truncate">
+                Empresa ativa: {companyName}
+              </p>
+            ) : companyId ? (
+              <p className="mt-2 text-[10px] text-neutral-500 font-bold uppercase tracking-[0.16em] truncate">
+                Tenant ativo: {companyId}
+              </p>
+            ) : null}
           </div>
         </div>
       )}

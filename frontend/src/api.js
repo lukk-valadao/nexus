@@ -1,3 +1,13 @@
+import {
+  AUTH_STORAGE_KEYS,
+  buildAuthSessionFromLoginResponse,
+  clearAuthStorage,
+  hydrateAuthSession,
+  isValidAuthSession,
+  persistAuthSession,
+} from './auth/session';
+import { isAdminLike as isAdminLikeRole } from './auth/roles';
+
 const normalizeApiBaseUrl = () => {
   const configured = (import.meta.env.VITE_API_URL || '').trim();
 
@@ -37,16 +47,9 @@ const readResponseData = async (response) => {
 export const API_URL = normalizeApiBaseUrl();
 export const DASHBOARD_HOME = '/app';
 
-const storage = window.sessionStorage;
-const legacyToken = localStorage.getItem('whatabotz_token');
-if (legacyToken && !storage.getItem('whatabotz_token')) {
-  storage.setItem('whatabotz_token', legacyToken);
-  localStorage.removeItem('whatabotz_token');
-  localStorage.removeItem('whatabotz_user');
-}
-
 export const fetchWithAuth = async (url, options = {}) => {
-  const token = storage.getItem('whatabotz_token');
+  const session = hydrateAuthSession();
+  const token = session?.token ?? null;
 
   const headers = {
     'Content-Type': 'application/json',
@@ -62,8 +65,7 @@ export const fetchWithAuth = async (url, options = {}) => {
   if (response.status === 401 || response.status === 403) {
     // Se o token expirou ou é inválido, limpamos e redirecionamos para login
     if (token && !url.includes('/api/auth/login')) {
-      storage.removeItem('whatabotz_token');
-      storage.removeItem('whatabotz_user');
+      clearAuthStorage();
       window.location.href = '/login';
     }
   }
@@ -72,7 +74,7 @@ export const fetchWithAuth = async (url, options = {}) => {
 };
 
 // Helpers de Autenticação
-export const login = async (loginIdentifier, password) => {
+export const performLoginRequest = async (loginIdentifier, password) => {
   const response = await fetch(`${API_URL}/api/auth/login`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -80,14 +82,24 @@ export const login = async (loginIdentifier, password) => {
   });
 
   if (response.ok) {
-    const data = await readResponseData(response);
-    storage.setItem('whatabotz_token', data.token);
-    storage.setItem('whatabotz_user', JSON.stringify(data.user));
-    return data;
+    return readResponseData(response);
   } else {
     const error = await readResponseData(response);
     throw new Error(error.error || 'Falha no login');
   }
+};
+
+export const login = async (loginIdentifier, password) => {
+  const data = await performLoginRequest(loginIdentifier, password);
+  const session = buildAuthSessionFromLoginResponse(data);
+
+  if (!isValidAuthSession(session)) {
+    clearAuthStorage();
+    throw new Error('Sessão inválida: resposta autenticada sem companyId.');
+  }
+
+  persistAuthSession(session);
+  return data;
 };
 
 export const fetchPublicEntry = async () => {
@@ -121,18 +133,25 @@ export const submitSignupRequest = async (payload) => {
 };
 
 export const logout = () => {
-  storage.removeItem('whatabotz_token');
-  storage.removeItem('whatabotz_user');
+  clearAuthStorage();
   window.location.href = '/login';
 };
 
 export const getCurrentUser = () => {
-  const user = storage.getItem('whatabotz_user');
-  return user ? JSON.parse(user) : null;
+  const session = hydrateAuthSession();
+  return session?.user ?? null;
 };
 
-export const getAuthToken = () => storage.getItem('whatabotz_token');
+export const getAuthToken = () => {
+  const session = hydrateAuthSession();
+  return session?.token ?? null;
+};
 
-export const isAdminLike = (user = getCurrentUser()) => (
-  user?.role === 'admin' || user?.role === 'superadmin'
-);
+export const getCompanyId = () => {
+  const session = hydrateAuthSession();
+  return session?.companyId ?? null;
+};
+
+export const getStoredAuthKeys = () => AUTH_STORAGE_KEYS;
+
+export const isAdminLike = (user = getCurrentUser()) => isAdminLikeRole(user);
