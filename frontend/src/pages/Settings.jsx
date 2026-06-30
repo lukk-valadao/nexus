@@ -1,7 +1,8 @@
 import { useEffect, useState, useCallback, memo, useMemo } from 'react';
 import { Save, Smartphone, Building2, ListTree, MapPin, RefreshCw, AlertCircle, CheckCircle2, ChevronDown, ChevronRight, ChevronUp, MessageSquare, Brain, Shield, Zap, Sliders, Code, Key, Terminal, Settings2, Activity, Trash2, Download, PlusCircle, Monitor, UserPlus, Sparkles, UserCheck, Briefcase, Scissors, Users, Calendar, Clock, DollarSign, ArrowRight, Upload, Lock, ShieldCheck, ShoppingBag, Maximize2, X } from 'lucide-react';
 
-import { API_URL, fetchWithAuth, getCurrentUser } from '../api';
+import { API_URL, fetchWithAuth } from '../api';
+import { useAuth } from '../auth/AuthContext';
 
 const BOT_NOT_REGISTERED_STATES = new Set(['not_registered', 'not_configured']);
 
@@ -1089,6 +1090,7 @@ const EmptyCollectionState = memo(({ title, description }) => (
 
 
 export default function Settings() {
+  const { user: currentUser, companyId, isLoading: authLoading, isInvalid, isAuthenticated } = useAuth();
   const [settings, setSettings] = useState(null);
   const [draftSettings, setDraftSettings] = useState(null);
   const [activeTab, setActiveTab] = useState('conexao');
@@ -1140,6 +1142,11 @@ export default function Settings() {
 
   const openModal = useCallback(() => setIsModalOpen(true), []);
   const closeModal = useCallback(() => setIsModalOpen(false), []);
+  const companyDisplayName = currentUser?.companyName
+    || currentUser?.company_name
+    || currentUser?.company?.name
+    || settings?.company?.empresa?.nome
+    || null;
 
   useEffect(() => {
     if (botStatus?.connectionState !== 'waiting_qr') {
@@ -1184,17 +1191,20 @@ export default function Settings() {
   }, [isModalOpen, closeModal]);
 
   // Frontend should expire by "last QR seen" instead of backend timestamp to avoid false expiration.
-  const currentUser = getCurrentUser();
   const qrAgeSeconds = lastQrSeenAt ? Math.floor((Date.now() - lastQrSeenAt) / 1000) : 0;
   const isQrExpired = botStatus?.connectionState === 'waiting_qr' && (botStatus?.qrAvailable === false || qrAgeSeconds > 120);
   const connectionVisualState = getConnectionVisualState(botStatus, isQrExpired, timeSinceLastUpdate);
   const isBotNotRegistered = botStatus?.registered === false || BOT_NOT_REGISTERED_STATES.has(botStatus?.connectionState);
   const isGlobalFallback = botStatus?.isFallback === true || botStatus?.source === 'global_fallback';
-  const requestedCompanyId = botStatus?.requestedCompanyId || currentUser?.company_id || null;
+  const requestedCompanyId = botStatus?.requestedCompanyId || currentUser?.companyId || currentUser?.company_id || companyId || null;
   const resolvedCompanyId = botStatus?.resolvedCompanyId || botStatus?.companyId || null;
 
   // Busca configurações do bot
   const fetchSettings = useCallback(() => {
+    if (!companyId) {
+      setLoading(false);
+      return;
+    }
     console.log("[SETTINGS] Fetching settings...");
     fetchWithAuth(`${API_URL}/api/settings`)
       .then(r => {
@@ -1220,9 +1230,13 @@ export default function Settings() {
         setDraftSettings(JSON.parse(JSON.stringify(fallbackSettings)));
         setLoading(false);
       });
-  }, []);
+  }, [companyId]);
 
   const fetchBotStatus = useCallback(() => {
+    if (!companyId) {
+      setBotStatus(null);
+      return;
+    }
     fetchWithAuth(`${API_URL}/api/bot/status`)
       .then(async (r) => {
         const data = await r.json();
@@ -1244,7 +1258,7 @@ export default function Settings() {
           message: 'Bot ainda não ativado',
         });
       })
-  }, []);
+  }, [companyId]);
 
   const scheduleBotStatusRefresh = useCallback(() => {
     fetchBotStatus();
@@ -1313,7 +1327,7 @@ export default function Settings() {
       const response = await fetchWithAuth(`${API_URL}/api/bot/qr/refresh`, {
         method: 'POST',
         body: JSON.stringify({
-          companyId: resolvedCompanyId || currentUser?.company_id || null,
+          companyId: resolvedCompanyId || currentUser?.companyId || currentUser?.company_id || companyId || null,
           botInstanceId: botStatus?.botInstanceId || null,
         }),
       });
@@ -1335,7 +1349,7 @@ export default function Settings() {
     } finally {
       setQrRefreshBusy(false);
     }
-  }, [botStatus, currentUser?.company_id, isGlobalFallback, resolvedCompanyId, scheduleBotStatusRefresh]);
+  }, [botStatus, companyId, currentUser?.companyId, currentUser?.company_id, isGlobalFallback, resolvedCompanyId, scheduleBotStatusRefresh]);
 
   useEffect(() => {
     fetchSettings();
@@ -1343,10 +1357,10 @@ export default function Settings() {
 
   // BUSCA DADOS DE INTELIGÊNCIA (NOVO)
   useEffect(() => {
-    if (activeTab === 'inteligencia') {
+    if (companyId && activeTab === 'inteligencia') {
       fetchIntelligence();
     }
-  }, [activeTab]);
+  }, [activeTab, companyId]);
 
   const fetchIntelligence = useCallback(async () => {
     setIntelLoading(true);
@@ -1411,11 +1425,11 @@ export default function Settings() {
   }, []);
 
   useEffect(() => {
-    if (activeTab === 'gestao') {
+    if (companyId && activeTab === 'gestao') {
       setIsGestaoLoading(true);
       Promise.all([fetchProfessionals(), fetchServices(), fetchProducts(), fetchUsers()]).finally(() => setIsGestaoLoading(false));
     }
-  }, [activeTab]);
+  }, [activeTab, companyId, fetchProfessionals, fetchProducts, fetchServices, fetchUsers]);
 
   const handleAnalyzeFallbacks = useCallback(async () => {
     if (selectedFallbacks.length === 0) return;
@@ -1465,6 +1479,11 @@ export default function Settings() {
   }, [fetchIntelligence]);
 
   const handleSaveSection = useCallback(async (category) => {
+    if (!companyId || isInvalid || !isAuthenticated) {
+      setSystemMessage({ type: 'error', text: 'Sessão tenant-aware inválida. Faça login novamente antes de salvar configurações.' });
+      return;
+    }
+
     setSavingStatus(prev => ({ ...prev, [category]: 'saving' }));
 
     try {
@@ -1494,7 +1513,7 @@ export default function Settings() {
       console.error(e);
       setSavingStatus(prev => ({ ...prev, [category]: 'error' }));
     }
-  }, [draftSettings]);
+  }, [companyId, draftSettings, isAuthenticated, isInvalid]);
 
   // CRUD GESTÃO
   const handleOpenProfModal = useCallback((prof = null) => {
@@ -1884,7 +1903,6 @@ export default function Settings() {
   }, [userForm, editingItem, fetchUsers, fetchProfessionals]);
 
   const handleOpenPasswordModal = useCallback((item) => {
-    const currentUser = getCurrentUser();
     if (!currentUser) return;
 
     // Verificar se pode mudar a senha deste usuário
@@ -1900,7 +1918,7 @@ export default function Settings() {
     setEditingItem(item);
     setPasswordForm({ password: '', confirmPassword: '' });
     setShowPasswordModal(true);
-  }, []);
+  }, [currentUser]);
 
   const handleSavePassword = useCallback(async () => {
     if (!passwordForm.password || passwordForm.password !== passwordForm.confirmPassword) {
@@ -1935,12 +1953,24 @@ export default function Settings() {
     updateDraftHelper(setDraftSettings, category, keyPath, value);
   }, []);
 
-  if (loading) return (
+  if (authLoading || loading) return (
     <div className="flex items-center justify-center h-64">
       <div className="flex flex-col items-center gap-4">
         <RefreshCw className="w-8 h-8 text-primary animate-spin" />
-        <p className="text-neutral-400 animate-pulse">Carregando configurações...</p>
+        <p className="text-neutral-400 animate-pulse">{authLoading ? 'Validando sessão do tenant...' : 'Carregando configurações do tenant...'}</p>
       </div>
+    </div>
+  );
+
+  if (isInvalid || !isAuthenticated || !companyId) return (
+    <div className="space-y-6">
+      <section className="rounded-[2rem] border border-red-500/15 bg-red-500/8 p-8">
+        <p className="text-[11px] font-black uppercase tracking-[0.24em] text-red-200">Sessão inválida</p>
+        <h1 className="mt-2 text-2xl font-black uppercase tracking-tight text-white">Configurações indisponíveis</h1>
+        <p className="mt-4 max-w-2xl text-sm leading-7 text-neutral-300">
+          Sessão inválida ou expirada. Faça login novamente para editar as configurações do tenant autenticado.
+        </p>
+      </section>
     </div>
   );
 
@@ -1949,10 +1979,23 @@ export default function Settings() {
 
   return (
     <div className="space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500">
-      <header className="flex justify-between items-center border-b border-[#262626] pb-6">
+      <header className="flex flex-col gap-4 border-b border-[#262626] pb-6 md:flex-row md:items-center md:justify-between">
         <div>
           <h1 className="text-3xl font-bold bg-clip-text text-transparent bg-gradient-to-r from-white to-gray-400">Configurações do Sistema</h1>
           <p className="text-neutral-400 mt-1">Gerencie a identidade e automação do seu Nexus.</p>
+          <div className="mt-4 flex flex-wrap items-center gap-3">
+            {companyDisplayName && (
+              <span className="rounded-full border border-emerald-500/25 bg-emerald-500/10 px-4 py-2 text-[11px] font-black uppercase tracking-[0.2em] text-emerald-300">
+                Empresa ativa: {companyDisplayName}
+              </span>
+            )}
+            <span className="rounded-full border border-white/10 bg-white/[0.03] px-4 py-2 text-[11px] font-black uppercase tracking-[0.2em] text-neutral-300">
+              Tenant {companyId}
+            </span>
+          </div>
+          <p className="mt-3 max-w-3xl text-xs leading-6 text-neutral-500">
+            Esta tela usa a sessão tenant-aware do frontend. A autorização final e a persistência das configurações continuam protegidas pelo backend tenant-safe.
+          </p>
         </div>
       </header>
 
@@ -3053,7 +3096,6 @@ export default function Settings() {
                           <div className="grid grid-cols-2 gap-2 mt-6 pt-6 border-t border-[#262626]">
                             <button onClick={() => handleOpenUserModal(u)} className="py-3 bg-[#0A0A0A] hover:bg-primary hover:text-secondary rounded-xl text-[10px] font-black uppercase tracking-widest transition-all">Editar</button>
                             {(() => {
-                              const currentUser = getCurrentUser();
                               let canChange = false;
                               if (currentUser?.role === 'superadmin') canChange = true;
                               else if (currentUser?.role === 'manager' && (u.role === 'professional' || u.role === 'manager')) canChange = true;
