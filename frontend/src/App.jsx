@@ -16,7 +16,8 @@ import SoundNotification from './components/SoundNotification';
 import LandingPage from './pages/LandingPage';
 import Signup from './pages/Signup';
 import RegistrationRequests from './pages/RegistrationRequests';
-import { DASHBOARD_HOME, getCurrentUser } from './api';
+import { DASHBOARD_HOME } from './api';
+import { useAuth } from './auth/AuthContext';
 
 function ShadowSecGuard({ unlocked, onRequireAccess, children }) {
   useEffect(() => {
@@ -149,19 +150,58 @@ function AppShadowSecRoute() {
 }
 
 function LegacyAppRedirect({ to }) {
-  const user = getCurrentUser();
-  return <Navigate to={user ? to : '/login'} replace />;
+  const { isAuthenticated, isLoading } = useAuth();
+
+  if (isLoading) {
+    return null;
+  }
+
+  return <Navigate to={isAuthenticated ? to : '/login'} replace />;
+}
+
+function AuthGate({ children }) {
+  const { isAuthenticated, isLoading, companyId } = useAuth();
+
+  if (isLoading) {
+    return (
+      <div className="min-h-screen bg-[#06070a] flex items-center justify-center text-neutral-400">
+        Validando sessão...
+      </div>
+    );
+  }
+
+  if (!isAuthenticated || !companyId) {
+    return <Navigate to="/login" replace />;
+  }
+
+  return children;
+}
+
+function GuestGate({ children }) {
+  const { isAuthenticated, isLoading, companyId } = useAuth();
+
+  if (isLoading) {
+    return (
+      <div className="min-h-screen bg-[#06070a] flex items-center justify-center text-neutral-400">
+        Carregando sessão...
+      </div>
+    );
+  }
+
+  if (isAuthenticated && companyId) {
+    return <Navigate to={DASHBOARD_HOME} replace />;
+  }
+
+  return children;
 }
 
 export default function App() {
-  const user = getCurrentUser();
-
   return (
     <Routes>
-      <Route path="/" element={user ? <Navigate to={DASHBOARD_HOME} replace /> : <LandingPage />} />
-      <Route path="/login" element={user ? <Navigate to={DASHBOARD_HOME} replace /> : <Login />} />
-      <Route path="/signup" element={user ? <Navigate to={DASHBOARD_HOME} replace /> : <Signup />} />
-      <Route path="/app" element={user ? <AppShell /> : <Navigate to="/login" replace />}>
+      <Route path="/" element={<GuestGate><LandingPage /></GuestGate>} />
+      <Route path="/login" element={<GuestGate><Login /></GuestGate>} />
+      <Route path="/signup" element={<GuestGate><Signup /></GuestGate>} />
+      <Route path="/app" element={<AuthGate><AppShell /></AuthGate>}>
         <Route index element={<Dashboard />} />
         <Route path="dashboard" element={<Navigate to={DASHBOARD_HOME} replace />} />
         <Route path="appointments" element={<Appointments />} />
@@ -198,7 +238,17 @@ export default function App() {
       <Route path="/gallery" element={<LegacyAppRedirect to="/app/gallery" />} />
       <Route path="/registration-requests" element={<LegacyAppRedirect to="/app/admin/registration-requests" />} />
       <Route path="/shadowsec" element={<LegacyAppRedirect to="/app/shadowsec" />} />
-      <Route path="*" element={<Navigate to={user ? DASHBOARD_HOME : '/'} replace />} />
+      <Route path="*" element={<AuthFallbackRedirect />} />
     </Routes>
   );
+}
+
+function AuthFallbackRedirect() {
+  const { isAuthenticated, isLoading, companyId } = useAuth();
+
+  if (isLoading) {
+    return null;
+  }
+
+  return <Navigate to={isAuthenticated && companyId ? DASHBOARD_HOME : '/'} replace />;
 }

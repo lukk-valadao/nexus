@@ -1,9 +1,13 @@
 import { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { Link } from 'react-router-dom';
 import { Lock, User, AlertCircle, RefreshCw } from 'lucide-react';
-import { DASHBOARD_HOME, login } from '../api';
+import { DASHBOARD_HOME } from '../api';
+import { useAuth } from '../auth/AuthContext';
 
 export default function Login() {
+  const navigate = useNavigate();
+  const { login } = useAuth();
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
@@ -21,7 +25,7 @@ export default function Login() {
 
     try {
       await login(identifier, password);
-      window.location.href = DASHBOARD_HOME;
+      navigate(DASHBOARD_HOME, { replace: true });
     } catch (err) {
       setError(err.message);
       setLoading(false);
