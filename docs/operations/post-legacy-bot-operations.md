@@ -5,9 +5,11 @@ Este documento registra o estado operacional esperado depois da remocao fisica d
 ## Estado esperado
 
 * o compose principal publica apenas `api`, `worker`, `frontend`, `redis` e `db`
+* ambientes com bots tenant-aware adicionais devem explicitar `bot_tenant_*` em compose complementar apropriado
 * toda notificacao interna depende de discovery tenant-aware
 * tenants sem runtime proprio devem falhar de forma explicita, sem fallback silencioso
 * o painel administrativo pode observar estado global de forma segura, sem iniciar runtime removido
+* a branch `production` contem o codigo aprovado para publicacao, mas o deploy da janela pos-legado deve ser manual via SSH
 
 ## O que nao deve mais existir
 
@@ -39,6 +41,8 @@ docker compose -f docker-compose.yml -f docker-compose.bot-lab.yml config
 docker compose -f docker-compose.yml -f docker-compose.bot-lab.yml up -d --remove-orphans
 docker compose -f docker-compose.yml -f docker-compose.bot-lab.yml ps
 ```
+
+Essa combinacao deve ser tratada como laboratorio ou ambiente controlado. Nao assumir que producao usa `docker-compose.bot-lab.yml` sem confirmar a topologia real do host.
 
 ## Falhas aceitaveis
 

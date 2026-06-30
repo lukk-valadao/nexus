@@ -5,7 +5,7 @@
 O Nexus passa a ter dois workflows separados:
 
 * `CI`: valida código em `pull_request` para `master` e `production`, além de `push` em `master`
-* `Deploy Production`: preparado para publicar apenas a branch `production` na VPS, sem ser executado automaticamente nesta tarefa
+* `Deploy Production`: capacidade documentada para publicar a branch `production`, mas não é o caminho operacional ativo para a janela pós-legado
 
 `master` não faz deploy.
 
@@ -30,7 +30,7 @@ Arquivo:
 
 * `.github/workflows/deploy-production.yml`
 
-O deploy está configurado para:
+O workflow existe como capacidade preparada para:
 
 * executar em `push` para `production`
 * permitir execução manual com `workflow_dispatch`
@@ -42,8 +42,15 @@ O deploy está configurado para:
 * rodar `docker compose up -d`
 * rodar migrations reais com `docker compose exec -T api npm run migrate:up`
 * validar health local:
-  * `curl -f http://localhost:8101/health`
-  * `curl -f http://localhost:8100/login`
+* `curl -f http://localhost:8101/health`
+* `curl -f http://localhost:8100/login`
+
+Importante para a Fase 8.7 / 8.8:
+
+* o deploy da remocao do legado nao deve ser feito por GitHub Actions
+* o caminho operacional escolhido para essa janela e deploy manual controlado via SSH com `nexus-key`
+* GitHub Actions permanece documentado como capacidade futura, nao como procedimento ativo para a remocao pos-legado
+* evolucoes futuras como self-hosted runner ou SSM devem ser tratadas em etapa propria
 
 O workflow não contém:
 
@@ -95,7 +102,7 @@ Neste momento, usar apenas Repository secrets está aceitável.
 
 Também é esperado que o CI rode em `push` para `master`.
 
-## Como Rodar Deploy Manual
+## Como Rodar Deploy Manual pelo GitHub
 
 Pré-requisitos:
 
@@ -110,6 +117,11 @@ Passos:
 3. Clicar em `Run workflow`.
 4. Selecionar a branch `production`.
 5. Executar manualmente.
+
+Observacao:
+
+* esse fluxo nao deve ser usado para a remocao fisica do legado nem para o hardening pos-legado
+* para essa janela, o deploy planejado continua sendo manual via SSH com ponto de retorno e validacao local de compose
 
 ## Procedimento Básico de Rollback
 
@@ -141,5 +153,6 @@ Antes do primeiro deploy real, considerar:
 ## Observações Finais
 
 * `master` valida integração, mas não publica
-* `production` é a única branch preparada para deploy automático
-* o primeiro deploy real deve acontecer só depois de confirmar estabilidade operacional da VPS
+* `production` é a branch de publicacao
+* GitHub Actions continua preparado, mas nao e o caminho operacional escolhido para a remocao pos-legado
+* o primeiro deploy real desta janela deve acontecer so depois de confirmar estabilidade operacional da VPS e executar o procedimento manual controlado

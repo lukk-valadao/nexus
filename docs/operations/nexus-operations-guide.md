@@ -9,7 +9,7 @@ Como diagnosticar problemas.
 Como evitar incidentes em produção.
 
 Arquitetura Geral
-O sistema é composto por quatro serviços principais:
+O sistema é composto por servicos principais de aplicacao e runtimes tenant-aware:
 Frontend
 Responsável pela interface administrativa.
 Tecnologias:
@@ -37,8 +37,8 @@ Integração com Bot
 Banco:
 PostgreSQL
 
-Bot WhatsApp
-Responsável pelo atendimento.
+Bots WhatsApp tenant-aware
+Responsáveis pelo atendimento operacional por tenant.
 Funções:
 Cadastro de clientes
 Agendamento
@@ -77,11 +77,16 @@ docker compose
 Serviços:
 frontend
 api
-bot
+worker
 db
 redis
+bot_tenant_*
 Subida:
 docker compose up -d
+
+Observacao:
+* o compose principal nao deve declarar servico singular `bot`
+* `bot_tenant_*` existe apenas quando um compose complementar de laboratorio ou ambiente controlado for usado
 
 Logs:
 docker compose logs -f
@@ -100,9 +105,10 @@ VPS/Cloud gerenciada
 Serviços:
 frontend
 api
-bot
+worker
 db
 redis
+bot_tenant_*
 Gerenciamento:
 docker compose
 
@@ -118,28 +124,20 @@ Regra importante
 Nunca alterar diretamente na VPS.
 Toda alteração deve partir do repositório Git.
 
-Deploy Atual
-Método
-GitHub Actions
-Workflow:
-.github/workflows/deploy-vps.yml
+Deploy Atual Planejado
+Metodo:
+deploy manual controlado via SSH
 
-O que acontece após git push origin master
-O workflow:
-Conecta na VPS via SSH.
-Entra em <PROJECT_PATH>.
-Atualiza para origin/master.
-Rebuilda apenas o frontend.
-Reinicia apenas o frontend.
-Valida HTTP 200.
-Finaliza.
+Estado atual:
+* `master` e branch de desenvolvimento e integracao
+* `master` nao faz deploy
+* `production` e a branch de publicacao
+* alteracoes criticas pos-legado nao devem ser aplicadas automaticamente
+* a remocao pos-legado deve usar deploy manual controlado, com ponto de retorno, validacao de compose renderizado e execucao de guardrails
 
-O que NÃO acontece
-O deploy atual NÃO:
-Reinicia API.
-Reinicia Bot.
-Reinicia Banco.
-Executa migrations.
+GitHub Actions:
+* existe como capacidade documentada do projeto
+* nao deve ser tratado como caminho operacional ativo para a remocao do legado e para o hardening pos-legado
 
 Operação do Bot
 Modo atual do bot multi-tenant:
@@ -190,7 +188,7 @@ API
 ↓
 Appointment Notification Service
 ↓
-Bot
+Bot tenant-aware resolvido por discovery
 ↓
 WhatsApp do profissional
 
@@ -204,6 +202,8 @@ Diagnostico rapido do bot tenant-aware:
 * para testes automatizados do bot, usar `docker compose -f docker-compose.yml -f docker-compose.bot-lab.yml run --rm bot_tenant_a npm test`
 
 Laboratorio multi-bot (Fase 8.2):
+
+Uso exclusivo de laboratorio. Nao usar automaticamente esse conjunto de arquivos em producao.
 
 Subir:
 `docker compose -f docker-compose.yml -f docker-compose.bot-lab.yml up -d bot_tenant_a bot_tenant_b`
@@ -229,6 +229,7 @@ Estado pos-legado:
 * o roteamento interno deve usar apenas discovery tenant-aware
 * o compose principal nao deve declarar servico `bot`
 * variaveis de fallback legado nao devem aparecer no `.env.api`
+* qualquer variavel, endpoint interno hardcoded ou nome de container associado ao runtime compartilhado removido deve ser tratado como residuo legado
 * antes de operacoes sensiveis, executar `./scripts/check-no-legacy-bot.sh`
 
 Relatórios

@@ -69,13 +69,10 @@ Se aparecer `.env` no `git ls-files`, pare o deploy e corrija isso antes de cont
 
 Confirme a branch antes de puxar:
 
-- se for `master`:
+- para a janela pós-legado, usar `production`
   ```bash
-  git pull origin master
-  ```
-- se for `main`:
-  ```bash
-  git pull origin main
+  git checkout production
+  git pull --ff-only origin production
   ```
 
 Se `git status` mostrar alterações locais ou conflito, pare e resolva antes de continuar.
@@ -97,6 +94,11 @@ docker compose $COMPOSE_ARGS config
 ./scripts/check-no-legacy-bot.sh $COMPOSE_ARGS
 docker compose $COMPOSE_ARGS up -d --remove-orphans
 ```
+
+Observacao:
+
+* o compose complementar com `bot_tenant_*` e uso de laboratorio ou ambientes que realmente tenham esses runtimes definidos
+* nao assumir que producao sempre deve usar `docker-compose.bot-lab.yml`; validar primeiro quais arquivos compose pertencem ao host alvo
 
 Não use:
 - `docker compose down -v`
@@ -153,7 +155,8 @@ docker exec vkbot-db-1 pg_dump -U postgres postgres > backup_pre_shadowsec_$(dat
 git status --ignored | grep .env
 git ls-files | grep -E '^\.env$|frontend/\.env$'
 
-git pull origin master
+git checkout production
+git pull --ff-only origin production
 
 COMPOSE_ARGS="-f docker-compose.yml"
 COMPOSE_ARGS="-f docker-compose.yml -f docker-compose.bot-lab.yml"
@@ -171,6 +174,11 @@ docker compose logs --tail=100
 Depois validar:
 - `http://<EC2_ELASTIC_IP>:8000/`
 - `http://<EC2_ELASTIC_IP>:8001/`
+
+Para a janela de remocao pos-legado:
+
+* preferir deploy manual controlado via SSH com `nexus-key`
+* usar GitHub Actions apenas como capacidade documentada, nao como caminho operacional atual
 
 ## 10. Relatório de deploy sugerido
 
