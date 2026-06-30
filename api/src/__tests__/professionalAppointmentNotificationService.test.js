@@ -161,7 +161,6 @@ function createService({ env = {}, appointments, professionals, botStatuses = []
     env: {
       NOTIFICATION_PROVIDER: 'mock',
       ADMIN_API_KEY: 'secret',
-      BOT_INTERNAL_URL: 'http://bot:3010/internal/professional-notifications',
       NODE_ENV: 'test',
       ...env,
     },
@@ -257,6 +256,7 @@ test('sends whatsapp notification through bot endpoint for any bookings', async 
   const sentPayloads = [];
   const appointment = {
     id: 'appt-2',
+    company_id: 'a6dcbf16-e7d9-4c2a-bf5c-11aa52f44c21',
     professional_id: 'prof-2',
     customer_name: 'Cliente 2',
     service_name: 'Combo',
@@ -274,11 +274,23 @@ test('sends whatsapp notification through bot endpoint for any bookings', async 
     whatsapp_number: '5541888888888',
     notify_new_appointments: true,
   };
+  const botStatuses = [
+    {
+      company_id: 'a6dcbf16-e7d9-4c2a-bf5c-11aa52f44c21',
+      bot_instance_id: 'tenant-whatsapp',
+      internal_host: 'bot_tenant_whatsapp',
+      internal_port: 3010,
+      enabled: true,
+      last_heartbeat_at: new Date().toISOString(),
+      readiness: 'ready',
+    }
+  ];
 
   const { pool, service } = createService({
     appointments: [appointment],
     professionals: [professional],
-    env: { NOTIFICATION_PROVIDER: 'whatsapp', NODE_ENV: 'production', ALLOW_LEGACY_BOT_FALLBACK: 'true' },
+    botStatuses,
+    env: { NOTIFICATION_PROVIDER: 'whatsapp', NODE_ENV: 'production' },
     fetchImpl: async (url, options) => {
       sentPayloads.push({ url, options });
       return { ok: true, json: async () => ({ success: true }) };
@@ -435,6 +447,7 @@ test('enqueue notification rejects invalid companyId before creating a job', asy
 test('fails gracefully when bot rejects the professional number as invalid', async () => {
   const appointment = {
     id: 'appt-invalid-number',
+    company_id: '3402ac03-6417-49ca-9ed2-dab4e23901a4',
     professional_id: 'prof-invalid-number',
     status: 'scheduled',
     customer_name: 'Cliente',
@@ -447,15 +460,26 @@ test('fails gracefully when bot rejects the professional number as invalid', asy
     whatsapp_number: null,
     notify_new_appointments: true,
   };
+  const botStatuses = [
+    {
+      company_id: '3402ac03-6417-49ca-9ed2-dab4e23901a4',
+      bot_instance_id: 'tenant-invalid-number',
+      internal_host: 'bot_tenant_invalid_number',
+      internal_port: 3011,
+      enabled: true,
+      last_heartbeat_at: new Date().toISOString(),
+      readiness: 'ready',
+    }
+  ];
 
   const { pool, service } = createService({
     appointments: [appointment],
     professionals: [professional],
+    botStatuses,
     env: {
       PROFESSIONAL_NOTIFICATION_PROVIDER: 'whatsapp',
       PROFESSIONAL_NOTIFICATIONS_ENABLED: 'true',
       NODE_ENV: 'production',
-      ALLOW_LEGACY_BOT_FALLBACK: 'true',
     },
     fetchImpl: async () => ({
       ok: false,
@@ -732,92 +756,7 @@ test('disabled blocks sending', async () => {
   assert.equal(loggerCalls.error[0][1].botInstanceId, 'bot-disabled');
 });
 
-test('fallback legado usa BOT_INTERNAL_URL quando registry nao resolve e fallback esta permitido', async () => {
-  const appointment = {
-    id: 'appt-route-fallback',
-    company_id: 'e5e8e811-1a3b-48bb-a8a2-710f27914f6e',
-    professional_id: 'prof-route-fallback',
-    status: 'scheduled',
-    customer_name: 'Fallback Client',
-    service_name: 'Corte',
-  };
-  const professional = {
-    id: 'prof-route-fallback',
-    name: 'Fallback Prof',
-    phone: '5541999999999',
-    whatsapp_number: '5541999999999',
-    notify_new_appointments: true,
-  };
-  const botStatuses = []; // No registered instances
-
-  const sentPayloads = [];
-  const { service, loggerCalls } = createService({
-    appointments: [appointment],
-    professionals: [professional],
-    botStatuses,
-    env: {
-      NOTIFICATION_PROVIDER: 'whatsapp',
-      NODE_ENV: 'production',
-      BOT_INTERNAL_URL: 'http://fallback-legacy-bot:9999/internal/professional-notifications',
-      ALLOW_LEGACY_BOT_FALLBACK: 'true',
-    },
-    fetchImpl: async (url, options) => {
-      sentPayloads.push({ url, options });
-      return { ok: true, json: async () => ({ success: true }) };
-    },
-  });
-
-  const result = await service.notifyNewAppointment(appointment);
-  assert.equal(result.status, 'sent');
-  assert.equal(sentPayloads.length, 1);
-  assert.equal(sentPayloads[0].url, 'http://fallback-legacy-bot:9999/internal/professional-notifications');
-  assert.equal(loggerCalls.warn[0][1].routingSource, 'legacy_env');
-  assert.equal(loggerCalls.warn[0][1].companyId, appointment.company_id);
-  assert.equal(loggerCalls.warn[0][1].notificationType, 'new_appointment');
-});
-
-test('usa fallback hardcoded quando registry nao resolve, BOT_INTERNAL_URL esta vazio e legado esta permitido', async () => {
-  const appointment = {
-    id: 'appt-route-default-fallback',
-    company_id: 'e5e8e811-1a3b-48bb-a8a2-710f27914f60',
-    professional_id: 'prof-route-default-fallback',
-    status: 'scheduled',
-    customer_name: 'Default Fallback Client',
-    service_name: 'Corte',
-  };
-  const professional = {
-    id: 'prof-route-default-fallback',
-    name: 'Default Fallback Prof',
-    phone: '5541999999999',
-    whatsapp_number: '5541999999999',
-    notify_new_appointments: true,
-  };
-
-  const sentPayloads = [];
-  const { service, loggerCalls } = createService({
-    appointments: [appointment],
-    professionals: [professional],
-    botStatuses: [],
-    env: {
-      NOTIFICATION_PROVIDER: 'whatsapp',
-      NODE_ENV: 'production',
-      BOT_INTERNAL_URL: '',
-      ALLOW_LEGACY_BOT_FALLBACK: 'true',
-    },
-    fetchImpl: async (url, options) => {
-      sentPayloads.push({ url, options });
-      return { ok: true, json: async () => ({ success: true }) };
-    },
-  });
-
-  const result = await service.notifyNewAppointment(appointment);
-  assert.equal(result.status, 'sent');
-  assert.equal(sentPayloads[0].url, 'http://bot:3010/internal/professional-notifications');
-  assert.equal(loggerCalls.warn[0][1].routingSource, 'legacy_default');
-  assert.equal(loggerCalls.warn[1][1].routingSource, 'legacy_default');
-});
-
-test('ausencia de instancia falha de forma controlada quando fallback legado esta desabilitado', async () => {
+test('ausencia de instancia falha de forma controlada sem fallback legado', async () => {
   const appointment = {
     id: 'appt-route-missing',
     company_id: 'e5e8e811-1a3b-48bb-a8a2-710f27914f6f',
@@ -842,8 +781,6 @@ test('ausencia de instancia falha de forma controlada quando fallback legado est
     env: {
       NOTIFICATION_PROVIDER: 'whatsapp',
       NODE_ENV: 'production',
-      BOT_INTERNAL_URL: '', // Clear fallback URL
-      ALLOW_LEGACY_BOT_FALLBACK: 'false',
     },
     fetchImpl: async () => {
       throw new Error('should not be called');
@@ -854,8 +791,8 @@ test('ausencia de instancia falha de forma controlada quando fallback legado est
   assert.equal(result.status, 'failed');
   assert.match(result.reason, /no_bot_instance_registered/);
   assert.equal(loggerCalls.error[0][1].routingSource, 'unavailable');
-  assert.match(loggerCalls.error[0][0], /Legacy fallback disabled/);
-  assert.equal(loggerCalls.info[0][1].routingSource, 'unavailable');
+  assert.match(loggerCalls.error[0][0], /No tenant-aware bot instance is available/);
+  assert.equal(loggerCalls.info.length, 0);
 });
 
 test('nao usa fallback legado quando registry resolve corretamente', async () => {
@@ -894,7 +831,6 @@ test('nao usa fallback legado quando registry resolve corretamente', async () =>
     env: {
       NOTIFICATION_PROVIDER: 'whatsapp',
       NODE_ENV: 'production',
-      BOT_INTERNAL_URL: 'http://fallback-legacy-bot:9999/internal/professional-notifications',
     },
     fetchImpl: async (url, options) => {
       sentPayloads.push({ url, options });

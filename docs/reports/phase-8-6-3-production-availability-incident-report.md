@@ -45,3 +45,15 @@ Adicionamos o comando `cat vps-diagnostics.log` no passo final de tratamento de 
 ## 4. Validação e Conclusão
 * O commit de correção `9cbe5c0` foi enviado com sucesso para as ramificações `production` e `master`.
 * O pipeline de deploy foi estabilizado, permitindo que a VPS Oracle processe o build, aplique migrações e rode a validação da Fase 8.5 de forma 100% autônoma e resiliente.
+
+---
+
+## 5. Complemento Final do Incidente
+* **Causa raiz final:** o Security Group da EC2 ainda apontava para um IP público residencial antigo.
+* **IP antigo bloqueado nas regras:** `200.203.137.42/32`.
+* **IP atual validado:** `200.203.163.114/32`.
+* **Efeito observado:** timeout simultaneo no SSH porta `22`, frontend porta `8100` e API porta `8101`.
+* **Correcao aplicada:** atualizacao das regras inbound no Security Group `nexus-lab-sg`.
+* **Validacao funcional:** `/app/settings` carregando em producao e `/api/health` retornando `200`.
+* **Observacao operacional:** o deploy via GitHub Actions ainda nao deve ser considerado confiavel enquanto o SSH permanecer restrito a IP residencial fixo, porque runners do GitHub usam IPs variaveis.
+* **Recomendacao:** para um CI/CD estavel, adotar `self-hosted runner`, `AWS SSM` ou abertura temporaria e controlada da porta `22` apenas durante a janela de deploy.

@@ -69,13 +69,10 @@ Se aparecer `.env` no `git ls-files`, pare o deploy e corrija isso antes de cont
 
 Confirme a branch antes de puxar:
 
-- se for `master`:
+- para a janela pós-legado, usar `production`
   ```bash
-  git pull origin master
-  ```
-- se for `main`:
-  ```bash
-  git pull origin main
+  git checkout production
+  git pull --ff-only origin production
   ```
 
 Se `git status` mostrar alterações locais ou conflito, pare e resolva antes de continuar.
@@ -85,10 +82,23 @@ Se `git status` mostrar alterações locais ou conflito, pare e resolva antes de
 Para deploy com protecao do ShadowSec, confirme que as variaveis obrigatorias do backend estao definidas no `.env` da VPS.
 
 ```bash
-docker compose build --no-cache frontend
-docker compose build api bot
-docker compose up -d
+COMPOSE_ARGS="-f docker-compose.yml"
+
+# Se o ambiente alvo inclui bots tenant-aware definidos em compose complementar,
+# inclua também o arquivo correspondente antes de usar --remove-orphans.
+COMPOSE_ARGS="-f docker-compose.yml -f docker-compose.bot-lab.yml"
+
+docker compose $COMPOSE_ARGS build --no-cache frontend
+docker compose $COMPOSE_ARGS build api worker
+docker compose $COMPOSE_ARGS config
+./scripts/check-no-legacy-bot.sh $COMPOSE_ARGS
+docker compose $COMPOSE_ARGS up -d --remove-orphans
 ```
+
+Observacao:
+
+* o compose complementar com `bot_tenant_*` e uso de laboratorio ou ambientes que realmente tenham esses runtimes definidos
+* nao assumir que producao sempre deve usar `docker-compose.bot-lab.yml`; validar primeiro quais arquivos compose pertencem ao host alvo
 
 Não use:
 - `docker compose down -v`
@@ -111,7 +121,7 @@ Validar no navegador:
 
 - [ ] Branch em produção correta
 - [ ] Commit atualizado
-- [ ] Containers `api`, `frontend`, `bot` e `db` ativos
+- [ ] Containers `api`, `worker`, `frontend`, `redis` e `db` ativos
 - [ ] Volume `vkbot_pgdata` preservado
 - [ ] PostgreSQL ativo e saudável
 - [ ] Frontend acessível em `8000`
@@ -123,7 +133,7 @@ Validar no navegador:
 
 - Se houver modificações locais no repositório, não faça `git pull` sem salvar ou commitar essas alterações.
 - Nao alterar `.env` salvo necessidade real, mas garanta que as credenciais e segredos obrigatorios do backend estejam definidos em producao.
-- Se o bot estiver parado, `docker compose up -d` deve reiniciá-lo junto com os demais serviços.
+- O runtime legado compartilhado foi removido. O compose principal não deve recriar o serviço `bot`.
 - Se algum container falhar, use `docker compose logs --tail=100` para diagnosticar antes de agir.
 - `.env` real deve ficar apenas na VPS; no Git use apenas `.env.example`.
 
@@ -145,11 +155,17 @@ docker exec vkbot-db-1 pg_dump -U postgres postgres > backup_pre_shadowsec_$(dat
 git status --ignored | grep .env
 git ls-files | grep -E '^\.env$|frontend/\.env$'
 
-git pull origin master
+git checkout production
+git pull --ff-only origin production
 
-docker compose build --no-cache frontend
-docker compose build api bot
-docker compose up -d
+COMPOSE_ARGS="-f docker-compose.yml"
+COMPOSE_ARGS="-f docker-compose.yml -f docker-compose.bot-lab.yml"
+
+docker compose $COMPOSE_ARGS build --no-cache frontend
+docker compose $COMPOSE_ARGS build api worker
+docker compose $COMPOSE_ARGS config
+./scripts/check-no-legacy-bot.sh $COMPOSE_ARGS
+docker compose $COMPOSE_ARGS up -d --remove-orphans
 
 docker compose ps
 docker compose logs --tail=100
@@ -158,6 +174,11 @@ docker compose logs --tail=100
 Depois validar:
 - `http://<EC2_ELASTIC_IP>:8000/`
 - `http://<EC2_ELASTIC_IP>:8001/`
+
+Para a janela de remocao pos-legado:
+
+* preferir deploy manual controlado via SSH com `nexus-key`
+* usar GitHub Actions apenas como capacidade documentada, nao como caminho operacional atual
 
 ## 10. Relatório de deploy sugerido
 

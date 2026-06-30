@@ -2167,7 +2167,7 @@ export default function Settings() {
                       O usuário atual pertence a um tenant sem bot próprio registrado. Por isso o painel exibe uma instância global preferida apenas para observação administrativa.
                     </p>
                     <p className="text-xs text-neutral-400">
-                      Nenhum QR desta tela pertence ao tenant solicitado, nenhuma sessão pode ser renovada aqui e o painel não tenta iniciar `legacy_bot_container`.
+                      Nenhum QR desta tela pertence ao tenant solicitado, nenhuma sessão pode ser renovada aqui e o painel não tenta iniciar nenhum runtime legado removido.
                     </p>
                   </div>
                 </div>
@@ -2243,10 +2243,10 @@ export default function Settings() {
 
                 <p className="text-[10px] text-neutral-400 leading-relaxed">
                   {isBotNotRegistered
-                    ? 'Ausência de bot registrado não é falha de runtime. Isso apenas indica que a empresa ainda aguarda ativação operacional manual. O painel não tenta iniciar `legacy_bot_container`.'
+                    ? 'Ausência de bot registrado não é falha de runtime. Isso apenas indica que a empresa ainda aguarda ativação operacional manual. O painel não tenta iniciar nenhum runtime legado removido.'
                     : isGlobalFallback
-                      ? 'Fallback global é apenas observacional para superadmin. Tenants sem bot próprio não devem depender silenciosamente desta instância nem do `legacy_bot_container`.'
-                      : 'Se o estado estiver `waiting_qr` sem QR disponível, use a ação de gerar novo QR. Se estiver `auth_failure` ou `disconnected`, revise a sessão do WhatsApp e o registry do tenant. O painel não tenta iniciar `legacy_bot_container`.'}
+                      ? 'Fallback global é apenas observacional para superadmin. Tenants sem bot próprio não devem depender silenciosamente desta instância nem de qualquer runtime legado removido.'
+                      : 'Se o estado estiver `waiting_qr` sem QR disponível, use a ação de gerar novo QR. Se estiver `auth_failure` ou `disconnected`, revise a sessão do WhatsApp e o registry do tenant. O painel não tenta iniciar nenhum runtime legado removido.'}
                 </p>
               </div>
             </div>
