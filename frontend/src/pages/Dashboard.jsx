@@ -16,6 +16,7 @@ import {
   TrendingUp,
 } from 'lucide-react';
 import { API_URL, fetchWithAuth } from '../api';
+import { useAuth } from '../auth/AuthContext';
 import { getProfessionalColor, getProfessionalColorLegend } from '../utils/colorHelper';
 
 const BOT_NOT_REGISTERED_STATES = new Set(['not_registered', 'not_configured']);
@@ -659,6 +660,7 @@ function EmptyOperationalState({ title, description }) {
 }
 
 export default function Dashboard() {
+  const { user, companyId, isLoading, isInvalid, isAuthenticated } = useAuth();
   const [metrics, setMetrics] = useState([]);
   const [botStatus, setBotStatus] = useState({
     registered: false,
@@ -675,6 +677,7 @@ export default function Dashboard() {
   const [selectedQueueDate, setSelectedQueueDate] = useState(getLocalDateString());
   const [overviewFilter, setOverviewFilter] = useState('all');
   const [viewMode, setViewMode] = useState('list');
+  const companyDisplayName = user?.companyName || user?.company_name || user?.company?.name || null;
 
   const fetchMetrics = () => {
     fetchWithAuth(`${API_URL}/api/metrics`)
@@ -726,6 +729,8 @@ export default function Dashboard() {
   };
 
   useEffect(() => {
+    if (!companyId) return undefined;
+
     fetchMetrics();
     fetchBotStatus();
     fetchAppointments();
@@ -742,7 +747,29 @@ export default function Dashboard() {
     }, 15000);
 
     return () => clearInterval(interval);
-  }, [selectedQueueDate]);
+  }, [companyId, selectedQueueDate]);
+
+  if (isLoading) {
+    return (
+      <div className="min-h-[60vh] flex items-center justify-center text-neutral-400">
+        Carregando dashboard do tenant...
+      </div>
+    );
+  }
+
+  if (isInvalid || !isAuthenticated || !companyId) {
+    return (
+      <div className="space-y-6">
+        <section className="rounded-[2rem] border border-red-500/15 bg-red-500/8 p-8">
+          <p className="text-[11px] font-black uppercase tracking-[0.24em] text-red-200">Sessão inválida</p>
+          <h1 className="mt-2 text-2xl font-black uppercase tracking-tight text-white">Dashboard indisponível</h1>
+          <p className="mt-4 max-w-2xl text-sm leading-7 text-neutral-300">
+            Sessão inválida ou expirada. Faça login novamente para carregar a visão geral do tenant autenticado.
+          </p>
+        </section>
+      </div>
+    );
+  }
 
   const totalMsg = metrics.reduce((acc, curr) => acc + curr.total_mensagens, 0);
   const totalCorrect = metrics.reduce((acc, curr) => acc + curr.respostas_corretas, 0);
@@ -829,6 +856,19 @@ export default function Dashboard() {
         <div>
           <h1 className="text-3xl font-bold text-white">Visão Geral</h1>
           <p className="text-neutral-400 mt-1">Mensagens, agenda e operação no mesmo quadro de leitura.</p>
+          <div className="mt-4 flex flex-wrap items-center gap-3">
+            {companyDisplayName && (
+              <span className="rounded-full border border-emerald-500/25 bg-emerald-500/10 px-4 py-2 text-[11px] font-black uppercase tracking-[0.2em] text-emerald-300">
+                Empresa ativa: {companyDisplayName}
+              </span>
+            )}
+            <span className="rounded-full border border-white/10 bg-white/[0.03] px-4 py-2 text-[11px] font-black uppercase tracking-[0.2em] text-neutral-300">
+              Tenant {companyId}
+            </span>
+          </div>
+          <p className="mt-3 max-w-3xl text-xs leading-6 text-neutral-500">
+            Este dashboard usa a sessão tenant-aware do frontend. A filtragem final dos dados continua sendo responsabilidade do backend tenant-safe.
+          </p>
         </div>
 
         <div className="bg-[#0A0A0A] p-4 rounded-2xl border border-[#262626] flex items-center gap-6">
