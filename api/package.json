@@ -13,6 +13,7 @@
     "migrate:down": "node scripts/run-migrations.js down",
     "migrate:status": "node scripts/migration-status.js",
     "migrate:baseline:mark": "node scripts/mark-baseline-applied.js",
+    "admin:password:reset": "node scripts/reset-admin-password.js",
     "worker:healthcheck": "node scripts/worker-healthcheck.js"
   },
   "dependencies": {
