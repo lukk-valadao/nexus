@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 import { NavLink } from 'react-router-dom';
 import { LayoutDashboard, Users, MessageSquareText, Settings, Database, Calendar, DollarSign, Image, LogOut, User, Lock, ClipboardList } from 'lucide-react';
-import { API_URL, fetchWithAuth, isAdminLike } from '../api';
+import { API_URL, fetchWithAuth } from '../api';
 import { useAuth } from '../auth/AuthContext';
+import { canAccessAdminPanel, getUserRole } from '../auth/roles';
 
 import { clsx } from 'clsx';
 import { twMerge } from 'tailwind-merge';
@@ -46,7 +47,7 @@ export function Sidebar() {
     { to: '/app/leads', icon: Users, label: 'Mensagens' },
 
     { to: '/app/flows', icon: MessageSquareText, label: 'Fluxos & Respostas' },
-    ...(isAdminLike(user) ? [{ to: '/app/admin/registration-requests', icon: ClipboardList, label: 'Solicitações' }] : []),
+    ...(canAccessAdminPanel(user) ? [{ to: '/app/admin/registration-requests', icon: ClipboardList, label: 'Solicitações' }] : []),
     { to: '/app/database', icon: Database, label: 'Banco de Dados', locked: true },
     { to: '/app/gallery', icon: Image, label: 'Galeria de Cortes' },
     { to: '/app/settings', icon: Settings, label: 'Configurações' },
@@ -98,7 +99,7 @@ export function Sidebar() {
           </div>
           <div className="flex-1 min-w-0">
             <p className="text-xs font-black text-white truncate uppercase tracking-tighter">{user.name || 'Usuário autenticado'}</p>
-            <p className="text-[9px] text-neutral-400 uppercase font-bold tracking-widest">{user.role || 'Sem role'}</p>
+            <p className="text-[9px] text-neutral-400 uppercase font-bold tracking-widest">{getUserRole(user)}</p>
             {companyName ? (
               <p className="mt-2 text-[10px] text-emerald-300 font-bold uppercase tracking-[0.16em] truncate">
                 Empresa ativa: {companyName}

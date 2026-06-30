@@ -3,6 +3,7 @@ import { Save, Smartphone, Building2, ListTree, MapPin, RefreshCw, AlertCircle, 
 
 import { API_URL, fetchWithAuth } from '../api';
 import { useAuth } from '../auth/AuthContext';
+import { canManageSettings, canManageUserPassword, canManageUserRecord, getUserRole, isSuperAdmin } from '../auth/roles';
 
 const BOT_NOT_REGISTERED_STATES = new Set(['not_registered', 'not_configured']);
 
@@ -589,7 +590,7 @@ const AddMemberModal = memo(({ show, onClose, users, onConfirm }) => {
             className="w-full bg-[#0A0A0A] border border-[#262626] rounded-2xl px-6 py-4 focus:outline-none focus:border-emerald-500/50 text-white text-sm appearance-none"
           >
             <option value="">Selecione um usuário...</option>
-            {users.filter(u => u.role !== 'superadmin' && u.role !== 'manager').map(u => (
+            {users.filter(u => !isSuperAdmin(u) && getUserRole(u) !== 'company_admin').map(u => (
               <option key={u.id} value={u.id} disabled={!!u.professional_id}>
                 {u.name} ({u.cargo || 'Membro'}) {u.professional_id ? '- Já na equipe' : ''}
               </option>
@@ -1590,7 +1591,7 @@ export default function Settings() {
           body: JSON.stringify({
             name: u.name,
             email: u.email,
-            role: u.role === 'manager' ? 'professional' : u.role,
+            role: getUserRole(u) === 'company_admin' ? 'professional' : u.role,
             active: u.active,
             professional_id: savedProf.id,
             cargo: u.cargo || 'barbeiro'
@@ -1905,12 +1906,7 @@ export default function Settings() {
   const handleOpenPasswordModal = useCallback((item) => {
     if (!currentUser) return;
 
-    // Verificar se pode mudar a senha deste usuário
-    let allowed = false;
-    if (currentUser.role === 'superadmin') allowed = true;
-    else if (currentUser.role === 'manager' && (item.role === 'professional' || item.role === 'manager')) allowed = true;
-
-    if (!allowed) {
+    if (!canManageUserPassword(currentUser, item)) {
       setSystemMessage({ type: 'error', text: `Você não tem permissão para alterar a senha de um ${item.role}.` });
       return;
     }
@@ -3069,18 +3065,18 @@ export default function Settings() {
                     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
                       {users.length > 0 ? users.map(u => (
                         <div key={u.id} className="glass-panel p-6 rounded-[2.5rem] border border-[#262626] hover:border-primary/20 transition-all group relative overflow-hidden">
-                          <div className={`absolute top-0 right-0 px-4 py-1 rounded-bl-2xl text-[8px] font-black uppercase tracking-widest ${u.role === 'admin' ? 'bg-amber-500/20 text-amber-500' :
-                              u.role === 'superadmin' ? 'bg-primary/20 text-primary' :
+                          <div className={`absolute top-0 right-0 px-4 py-1 rounded-bl-2xl text-[8px] font-black uppercase tracking-widest ${getUserRole(u) === 'company_admin' ? 'bg-amber-500/20 text-amber-500' :
+                              isSuperAdmin(u) ? 'bg-primary/20 text-primary' :
                                 'bg-sky-500/20 text-sky-500'
                             }`}>
-                            {u.role}
+                            {getUserRole(u)}
                           </div>
 
                           <div className="flex justify-between items-start mb-6 pt-2">
                             <div className="flex items-center gap-4">
-                              <div className={`w-14 h-14 rounded-2xl flex items-center justify-center border ${u.role === 'superadmin' ? 'bg-primary/10 border-primary/20' : 'bg-[#0A0A0A] border-white/10'
+                              <div className={`w-14 h-14 rounded-2xl flex items-center justify-center border ${isSuperAdmin(u) ? 'bg-primary/10 border-primary/20' : 'bg-[#0A0A0A] border-white/10'
                                 }`}>
-                                {u.role === 'superadmin' ? <ShieldCheck className="w-7 h-7 text-primary" /> : <UserCheck className="w-7 h-7 text-neutral-400" />}
+                                {isSuperAdmin(u) ? <ShieldCheck className="w-7 h-7 text-primary" /> : <UserCheck className="w-7 h-7 text-neutral-400" />}
                               </div>
                               <div>
                                 <h4 className="text-white font-bold">{u.name}</h4>
@@ -3094,11 +3090,9 @@ export default function Settings() {
                           </div>
 
                           <div className="grid grid-cols-2 gap-2 mt-6 pt-6 border-t border-[#262626]">
-                            <button onClick={() => handleOpenUserModal(u)} className="py-3 bg-[#0A0A0A] hover:bg-primary hover:text-secondary rounded-xl text-[10px] font-black uppercase tracking-widest transition-all">Editar</button>
+                            <button onClick={() => handleOpenUserModal(u)} disabled={!canManageUserRecord(currentUser, u)} className={`py-3 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all ${canManageUserRecord(currentUser, u) ? 'bg-[#0A0A0A] hover:bg-primary hover:text-secondary' : 'bg-[#0A0A0A] text-white/10 cursor-not-allowed opacity-30'}`}>Editar</button>
                             {(() => {
-                              let canChange = false;
-                              if (currentUser?.role === 'superadmin') canChange = true;
-                              else if (currentUser?.role === 'manager' && (u.role === 'professional' || u.role === 'manager')) canChange = true;
+                              const canChange = canManageUserPassword(currentUser, u);
 
                               if (!canChange) return (
                                 <div className="py-3 bg-[#0A0A0A] text-white/5 cursor-not-allowed rounded-xl text-[10px] font-black uppercase tracking-widest transition-all inline-flex items-center justify-center gap-1 opacity-20">
@@ -3113,9 +3107,10 @@ export default function Settings() {
                               );
                             })()}
                             {(() => {
-                              const isSuperAdmin = u.role === 'superadmin';
-                              const superAdminCount = users.filter(user => user.role === 'superadmin').length;
-                              const isLastSuperAdmin = isSuperAdmin && superAdminCount <= 1;
+                              const targetIsSuperAdmin = isSuperAdmin(u);
+                              const superAdminCount = users.filter(user => isSuperAdmin(user)).length;
+                              const isLastSuperAdmin = targetIsSuperAdmin && superAdminCount <= 1;
+                              const canManageRecord = canManageUserRecord(currentUser, u);
 
                               if (isLastSuperAdmin) {
                                 return (
@@ -3125,6 +3120,14 @@ export default function Settings() {
                                   >
                                     Remover Acesso (Bloqueado)
                                   </button>
+                                );
+                              }
+
+                              if (!canManageRecord) {
+                                return (
+                                  <div className="col-span-2 py-2 bg-[#0A0A0A] text-white/10 cursor-not-allowed rounded-xl text-[9px] font-black uppercase tracking-widest transition-all opacity-30">
+                                    Remover Acesso (Protegido)
+                                  </div>
                                 );
                               }
 
@@ -3148,9 +3151,9 @@ export default function Settings() {
                         </div>
                       )}
 
-                      <button onClick={() => handleOpenUserModal()} className="glass-panel p-6 rounded-[2.5rem] border border-dashed border-white/10 hover:border-primary/50 flex flex-col items-center justify-center gap-4 transition-all group h-full min-h-[250px]">
-                        <div className="w-12 h-12 bg-[#0A0A0A] group-hover:bg-primary/20 rounded-full flex items-center justify-center transition-all">
-                          <PlusCircle className="w-6 h-6 text-neutral-400 group-hover:text-primary" />
+                      <button onClick={() => handleOpenUserModal()} disabled={!canManageSettings(currentUser)} className={`glass-panel p-6 rounded-[2.5rem] border border-dashed flex flex-col items-center justify-center gap-4 transition-all group h-full min-h-[250px] ${canManageSettings(currentUser) ? 'border-white/10 hover:border-primary/50' : 'border-white/5 opacity-40 cursor-not-allowed'}`}>
+                        <div className={`w-12 h-12 rounded-full flex items-center justify-center transition-all ${canManageSettings(currentUser) ? 'bg-[#0A0A0A] group-hover:bg-primary/20' : 'bg-[#0A0A0A]/60'}`}>
+                          <PlusCircle className={`w-6 h-6 ${canManageSettings(currentUser) ? 'text-neutral-400 group-hover:text-primary' : 'text-white/20'}`} />
                         </div>
                         <p className="text-[10px] font-black text-neutral-400 uppercase tracking-widest">Novo Usuário</p>
                       </button>
@@ -3161,9 +3164,9 @@ export default function Settings() {
                       <div>
                         <h5 className="text-white font-bold text-sm">Níveis de Permissão</h5>
                         <p className="text-xs text-neutral-400 mt-1 leading-relaxed">
-                          **Superadmin:** Controle total (Dono do estabelecimento). <br />
-                          **Manager:** Gestão operacional, edição de serviços, produtos e equipe. <br />
-                          **Professional:** Sem acesso ao painel (Barbeiros).
+                          **superadmin:** Controle global do SaaS e do tenant. <br />
+                          **company_admin:** Administração da empresa com compatibilidade temporária para `admin` e `manager`. <br />
+                          **staff / blocked_panel_user:** Operação limitada ou sem acesso ao painel administrativo principal.
                         </p>
                       </div>
                     </div>

@@ -6,6 +6,7 @@ import {
   isValidAuthSession,
   persistAuthSession,
 } from './auth/session';
+import { isAdminLike as isAdminLikeRole } from './auth/roles';
 
 const normalizeApiBaseUrl = () => {
   const configured = (import.meta.env.VITE_API_URL || '').trim();
@@ -153,6 +154,4 @@ export const getCompanyId = () => {
 
 export const getStoredAuthKeys = () => AUTH_STORAGE_KEYS;
 
-export const isAdminLike = (user = getCurrentUser()) => (
-  user?.role === 'admin' || user?.role === 'superadmin'
-);
+export const isAdminLike = (user = getCurrentUser()) => isAdminLikeRole(user);
