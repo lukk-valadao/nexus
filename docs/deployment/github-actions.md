@@ -135,7 +135,7 @@ Antes do primeiro deploy real, considerar:
 * a VPS reiniciou recentemente e o PostgreSQL precisou de recuperação automática
 * a memória da instância `t3.small` está apertada
 * `80` e `443` continuam sem listener; hoje o acesso funcional está em `8100` e `8101`
-* o container legado `nexus-bot-1` está em crash loop por falta de `COMPANY_ID`
+* havia histórico de runtime legado em crash loop por falta de `COMPANY_ID`; esse caminho já foi removido do estado operacional atual
 * existe arquivo não versionado na VPS (`bot/assets/cortes/corte_1782164288805_9xzh0.jpg`), o que merece política clara para artefatos locais
 
 ## Observações Finais

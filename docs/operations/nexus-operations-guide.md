@@ -225,6 +225,12 @@ Limpar sessao de um tenant:
 Consultar status por instancia na API:
 `GET /api/bot/status?companyId=<uuid>&botInstanceId=<bot-instance-id>`
 
+Estado pos-legado:
+* o roteamento interno deve usar apenas discovery tenant-aware
+* o compose principal nao deve declarar servico `bot`
+* variaveis de fallback legado nao devem aparecer no `.env.api`
+* antes de operacoes sensiveis, executar `./scripts/check-no-legacy-bot.sh`
+
 Relatórios
 Diário
 Disponível em:

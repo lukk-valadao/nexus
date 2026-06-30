@@ -131,7 +131,7 @@ Validar no navegador:
 
 - Se houver modificações locais no repositório, não faça `git pull` sem salvar ou commitar essas alterações.
 - Nao alterar `.env` salvo necessidade real, mas garanta que as credenciais e segredos obrigatorios do backend estejam definidos em producao.
-- O container legado `nexus-bot-1` foi removido. O compose principal não deve recriar o serviço `bot`.
+- O runtime legado compartilhado foi removido. O compose principal não deve recriar o serviço `bot`.
 - Se algum container falhar, use `docker compose logs --tail=100` para diagnosticar antes de agir.
 - `.env` real deve ficar apenas na VPS; no Git use apenas `.env.example`.
 
