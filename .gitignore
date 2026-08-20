@@ -58,6 +58,14 @@ bot/.wwebjs_cache/
 .wwebjs_auth_backup/
 .session.lock
 **/session_*.json
+data/baileys/
+bot/data/baileys/
+**/data/baileys/
+.sessions/
+bot/.sessions/
+**/.sessions/
+data/sessions/
+bot/data/sessions/
 
 # ====== LOCAL TOOLING ======
 .agents/
