@@ -8,6 +8,7 @@ secrets.json
 private_key*
 secret*
 *.key
+.secrets_local
 
 # ====== DEPENDENCIES / BUILDS ======
 node_modules/

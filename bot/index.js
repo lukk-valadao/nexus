@@ -1,6 +1,6 @@
 const qrcodeTerminal = require("qrcode-terminal");
 const qrcodeImage = require("qrcode");
-const { Client, LocalAuth } = require("whatsapp-web.js");
+const { createWhatsAppClient } = require("./src/whatsapp/clientFactory");
 const ConfigLoader = require('./src/core/loader');
 const MessageRouter = require('./src/app/messageRouter');
 const SessionManager = require('./src/state/sessionManager');
@@ -49,26 +49,17 @@ const carregarConfigs = async () => {
   return CONFIGS;
 };
 
-// === INICIALIZAR BOT ===
-const client = new Client({
-  authStrategy: new LocalAuth({
-    clientId: runtimeConfig.botInstanceId,
-    dataPath: runtimeConfig.sessionPath,
-  }),
-  puppeteer: {
-    headless: true,
-    protocolTimeout: 180000,
-    args: [
-      "--no-sandbox",
-      "--disable-setuid-sandbox",
-      "--disable-dev-shm-usage",
-      "--disable-gpu",
-      "--no-zygote",
-      "--disable-background-networking",
-      "--disable-background-timer-throttling",
-      "--disable-renderer-backgrounding"
-    ]
-  },
+// === ESTADOS E GESTORES DE CONEXÃO ===
+const connectionStateManager = new ConnectionStateManager(connectionStates.STARTING);
+const qrManager = new QRManager({ ttlSeconds: 60 });
+
+// === INICIALIZAR BOT (VIA FACTORY CONTROLADA) ===
+const client = createWhatsAppClient({
+  provider: runtimeConfig.whatsappProvider,
+  runtimeConfig,
+  qrManager,
+  connectionStateManager,
+  persistConnectionStatus: (overrides) => persistConnectionStatus(overrides),
 });
 
 // === RUNTIME CANÔNICO DE MENSAGENS ===
@@ -78,7 +69,6 @@ let qrImageBase64Cache = null;
 let heartbeatIntervalId = null;
 let lastHeartbeatAt = null;
 const internalPort = runtimeConfig.internalPort;
-const connectionStateManager = new ConnectionStateManager(connectionStates.STARTING);
 
 const recoveryManager = new RecoveryManager({
   client,
@@ -86,8 +76,6 @@ const recoveryManager = new RecoveryManager({
   persistConnectionStatus: (overrides) => persistConnectionStatus(overrides),
   maxAttempts: 3,
 });
-
-const qrManager = new QRManager({ ttlSeconds: 60 });
 
 function buildQrPayload() {
   return {
@@ -105,18 +93,28 @@ async function requestQrRefresh({ timeoutMs = 10000, pollMs = 250 } = {}) {
     throw error;
   }
 
-  if (!client?.pupPage) {
-    const error = new Error('client_page_not_ready');
-    error.statusCode = 503;
-    throw error;
-  }
-
   const currentQr = qrManager.getCurrentQR();
   if (currentQr) {
     return {
       requested: false,
       ...buildQrPayload(),
     };
+  }
+
+  // Se o client fornece refreshQR agnóstico de provider (ex: BaileysProviderAdapter)
+  if (typeof client.refreshQR === 'function') {
+    const refreshResult = await client.refreshQR({ timeoutMs });
+    return {
+      requested: Boolean(refreshResult?.requested),
+      provider: refreshResult?.provider || 'baileys',
+      ...buildQrPayload(),
+    };
+  }
+
+  if (!client?.pupPage) {
+    const error = new Error('client_page_not_ready');
+    error.statusCode = 503;
+    throw error;
   }
 
   const refreshTriggered = await client.pupPage.evaluate(() => {
@@ -534,21 +532,23 @@ client.on("disconnected", async (reason) => {
     startHeartbeatLoop();
   });
 
-  // === LIMPEZA DE LOCKS DO CHROMIUM ===
-  console.log('🧹 Limpando travas de sessões anteriores...');
-  const sessionPath = path.join(runtimeConfig.sessionPath, `session-${runtimeConfig.botInstanceId}`);
-  if (fs.existsSync(sessionPath)) {
-    const files = fs.readdirSync(sessionPath);
-    files.forEach(file => {
-      if (file.includes("Singleton")) {
-        try {
-          fs.removeSync(path.join(sessionPath, file));
-          console.log(`   [CLEANUP] Removido: ${file}`);
-        } catch (err) {
-          console.warn(`   [CLEANUP] Falha ao remover ${file}:`, err.message);
+  // === LIMPEZA DE LOCKS DO CHROMIUM (SOMENTE WWEBJS) ===
+  if (runtimeConfig.whatsappProvider === 'wwebjs') {
+    console.log('🧹 Limpando travas de sessões anteriores...');
+    const sessionPath = path.join(runtimeConfig.sessionPath, `session-${runtimeConfig.botInstanceId}`);
+    if (fs.existsSync(sessionPath)) {
+      const files = fs.readdirSync(sessionPath);
+      files.forEach(file => {
+        if (file.includes("Singleton")) {
+          try {
+            fs.removeSync(path.join(sessionPath, file));
+            console.log(`   [CLEANUP] Removido: ${file}`);
+          } catch (err) {
+            console.warn(`   [CLEANUP] Falha ao remover ${file}:`, err.message);
+          }
         }
-      }
-    });
+      });
+    }
   }
 
   console.log('🔌 Conectando ao WhatsApp (isso pode demorar)...');

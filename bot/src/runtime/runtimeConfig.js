@@ -67,6 +67,16 @@ function resolveBotInternalHost(env = process.env) {
   return 'localhost';
 }
 
+function resolveWhatsAppProvider(env = process.env) {
+  const provider = String(env.WHATSAPP_PROVIDER || 'wwebjs').trim().toLowerCase();
+  if (provider !== 'wwebjs' && provider !== 'baileys') {
+    const error = new Error(`Unsupported WhatsApp provider: "${provider}". Valid options are: "wwebjs", "baileys".`);
+    error.code = 'INVALID_WHATSAPP_PROVIDER';
+    throw error;
+  }
+  return provider;
+}
+
 function resolveRuntimeConfig({ env = process.env, cwd = process.cwd() } = {}) {
   const tenantContext = new BotTenantContext({ env });
 
@@ -98,6 +108,7 @@ function resolveRuntimeConfig({ env = process.env, cwd = process.cwd() } = {}) {
     runtimeName: 'message-router',
     apiBaseUrl: resolveApiBaseUrl(env),
     internalApiKey: resolveInternalApiKey(env),
+    whatsappProvider: resolveWhatsAppProvider(env),
   };
 }
 
@@ -111,6 +122,8 @@ module.exports = {
   resolveBotSessionPath,
   resolveInternalApiKey,
   resolveRuntimeConfig,
+  resolveWhatsAppProvider,
   validateBotInstanceId,
 };
+
 
