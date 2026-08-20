@@ -12,6 +12,7 @@ services:
       - BOT_SESSION_PATH=/app/.sessions/tenant-a
       - BOT_INTERNAL_PORT=3010
       - BOT_INTERNAL_HOST=bot_tenant_a
+      - WHATSAPP_PROVIDER=baileys
       - INTERNAL_API_KEY=${INTERNAL_API_KEY:-dev-admin-key}
       - API_BASE_URL=${API_BASE_URL:-http://api:3001}
     labels:
@@ -55,6 +56,7 @@ services:
       - BOT_SESSION_PATH=/app/.sessions/tenant-b
       - BOT_INTERNAL_PORT=3011
       - BOT_INTERNAL_HOST=bot_tenant_b
+      - WHATSAPP_PROVIDER=baileys
       - INTERNAL_API_KEY=${INTERNAL_API_KEY:-dev-admin-key}
       - API_BASE_URL=${API_BASE_URL:-http://api:3001}
     labels:
@@ -98,6 +100,7 @@ services:
       - BOT_SESSION_PATH=/app/.sessions/tenant-c
       - BOT_INTERNAL_PORT=3012
       - BOT_INTERNAL_HOST=bot_tenant_c
+      - WHATSAPP_PROVIDER=baileys
       - INTERNAL_API_KEY=${INTERNAL_API_KEY:-dev-admin-key}
       - API_BASE_URL=${API_BASE_URL:-http://api:3001}
     labels:
@@ -128,7 +131,52 @@ services:
     networks:
       - nexus_net
 
+  bot_tenant_d:
+    build:
+      context: ./bot
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    env_file:
+      - .env.bot
+    environment:
+      - COMPANY_ID=44444444-4444-4444-8444-444444444444
+      - BOT_INSTANCE_ID=tenant-d
+      - BOT_SESSION_PATH=/app/.sessions/tenant-d
+      - BOT_INTERNAL_PORT=3013
+      - BOT_INTERNAL_HOST=bot_tenant_d
+      - WHATSAPP_PROVIDER=baileys
+      - INTERNAL_API_KEY=${INTERNAL_API_KEY:-dev-admin-key}
+      - API_BASE_URL=${API_BASE_URL:-http://api:3001}
+    labels:
+      - "nexus.company_id=44444444-4444-4444-8444-444444444444"
+      - "nexus.bot_instance_id=tenant-d"
+    volumes:
+      - bot_sessions_tenant_d:/app/.sessions
+      - /etc/machine-id:/etc/machine-id:ro
+      - /etc/machine-id:/var/lib/dbus/machine-id:ro
+      - ./bot/config:/app/config
+      - ./bot/assets:/app/assets
+      - ./bot/src:/app/src
+      - ./bot/index.js:/app/index.js
+      - ./bot/license.jwt:/app/license.jwt
+      - ./keygen:/app/keygen
+      - ./packages:/packages:ro
+    depends_on:
+      db:
+        condition: service_healthy
+      api:
+        condition: service_started
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3013/health >/dev/null 2>&1 || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 45s
+    networks:
+      - nexus_net
+
 volumes:
   bot_sessions_tenant_a:
   bot_sessions_tenant_b:
   bot_sessions_tenant_c:
+  bot_sessions_tenant_d:
