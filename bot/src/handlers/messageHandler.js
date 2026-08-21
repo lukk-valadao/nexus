@@ -5,7 +5,7 @@ const aiService = require('../services/AIService');
 const AvailabilityService = require('../services/AvailabilityService');
 const BookingService = require('../services/BookingService');
 const { exec } = require('child_process');
-const { MessageMedia } = require('whatsapp-web.js');
+const mediaHelper = require('../whatsapp/mediaHelper');
 const axios = require('axios');
 const crypto = require('crypto');
 const { PromptGuard } = require('../security/promptGuard');
@@ -211,7 +211,7 @@ class MessageHandler {
         const pathImg = path.join(__dirname, '../../assets/cortes', path.basename(corte.imagem_url));
 
         if (await fs.pathExists(pathImg)) {
-          const media = MessageMedia.fromFilePath(pathImg);
+          const media = mediaHelper.fromFilePath(pathImg);
           const caption = `✂️ *${corte.nome}*\n${corte.descricao || ''}`;
 
           // Abre o status de digitando logo antes de enviar a foto com a legenda
@@ -1745,7 +1745,7 @@ ${menuSummary || 'Nenhum menu configurado.'}`;
 
                 // 2. Enviar arquivo com nome e tipo forçados para evitar ".txt"
                 const fileData = fs.readFileSync(licensePath).toString('base64');
-                const media = new MessageMedia('application/octet-stream', fileData, 'license.jwt');
+                const media = mediaHelper.fromBase64('application/octet-stream', fileData, 'license.jwt');
                 await client.sendMessage(msg.from, media);
               } else {
                 const msgFalta = this._getMsg('system.licenca_erro_arquivo', '⚠️ A licença foi gerada mas o arquivo não foi localizado. Por favor, contate o suporte.');

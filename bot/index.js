@@ -86,7 +86,7 @@ function buildQrPayload() {
   };
 }
 
-async function requestQrRefresh({ timeoutMs = 10000, pollMs = 250 } = {}) {
+async function requestQrRefresh({ timeoutMs = 10000 } = {}) {
   if (connectionStateManager.getState() !== connectionStates.WAITING_QR) {
     const error = new Error('qr_refresh_not_allowed_for_current_state');
     error.statusCode = 409;
@@ -101,7 +101,6 @@ async function requestQrRefresh({ timeoutMs = 10000, pollMs = 250 } = {}) {
     };
   }
 
-  // Se o client fornece refreshQR agnóstico de provider (ex: BaileysProviderAdapter)
   if (typeof client.refreshQR === 'function') {
     const refreshResult = await client.refreshQR({ timeoutMs });
     return {
@@ -111,45 +110,11 @@ async function requestQrRefresh({ timeoutMs = 10000, pollMs = 250 } = {}) {
     };
   }
 
-  if (!client?.pupPage) {
-    const error = new Error('client_page_not_ready');
-    error.statusCode = 503;
-    throw error;
-  }
-
-  const refreshTriggered = await client.pupPage.evaluate(() => {
-    try {
-      const cmd = window.Store?.Cmd || window.AuthStore?.Cmd || window.require?.('WAWebCmd')?.Cmd;
-      if (!cmd?.refreshQR) {
-        return false;
-      }
-      cmd.refreshQR();
-      return true;
-    } catch (error) {
-      return false;
-    }
-  });
-
-  const startedAt = Date.now();
-  while (Date.now() - startedAt < timeoutMs) {
-    const qrCode = qrManager.getCurrentQR();
-    if (qrCode) {
-      return {
-        requested: refreshTriggered,
-        ...buildQrPayload(),
-      };
-    }
-
-    await new Promise((resolve) => setTimeout(resolve, pollMs));
-  }
-
   return {
-    requested: refreshTriggered,
+    requested: false,
     available: false,
     pending: true,
-    reason: refreshTriggered
-      ? 'qr_refresh_requested_waiting_event'
-      : 'qr_refresh_command_unavailable_waiting_automatic_event',
+    reason: 'qr_code_not_yet_generated_by_server',
   };
 }
 
@@ -531,25 +496,6 @@ client.on("disconnected", async (reason) => {
     console.log(`📨 Canal interno de notificações ativo na porta ${internalPort}`);
     startHeartbeatLoop();
   });
-
-  // === LIMPEZA DE LOCKS DO CHROMIUM (SOMENTE WWEBJS) ===
-  if (runtimeConfig.whatsappProvider === 'wwebjs') {
-    console.log('🧹 Limpando travas de sessões anteriores...');
-    const sessionPath = path.join(runtimeConfig.sessionPath, `session-${runtimeConfig.botInstanceId}`);
-    if (fs.existsSync(sessionPath)) {
-      const files = fs.readdirSync(sessionPath);
-      files.forEach(file => {
-        if (file.includes("Singleton")) {
-          try {
-            fs.removeSync(path.join(sessionPath, file));
-            console.log(`   [CLEANUP] Removido: ${file}`);
-          } catch (err) {
-            console.warn(`   [CLEANUP] Falha ao remover ${file}:`, err.message);
-          }
-        }
-      });
-    }
-  }
 
   console.log('🔌 Conectando ao WhatsApp (isso pode demorar)...');
   client.initialize().catch(async (err) => {

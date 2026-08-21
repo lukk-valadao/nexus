@@ -39,26 +39,32 @@ function normalizeJid(target) {
 }
 
 /**
- * Checks whether an object conforms to the MessageMedia contract (wwebjs or mock).
+ * Checks whether an object conforms to the internal media contract or legacy MessageMedia.
  *
  * @param {any} obj
  * @returns {boolean}
  */
-function isMessageMedia(obj) {
+function isMediaPayload(obj) {
   if (!obj || typeof obj !== 'object') return false;
-  const hasMimetype = typeof obj.mimetype === 'string';
-  const hasData = typeof obj.data === 'string' || Buffer.isBuffer(obj.data);
+  if (obj.type === 'media' && typeof obj.mimetype === 'string' && (typeof obj.data === 'string' || Buffer.isBuffer(obj.data))) {
+    return true;
+  }
+  const hasMimetype = typeof obj.mimetype === 'string' && obj.mimetype.length > 0;
+  const hasData = (typeof obj.data === 'string' && obj.data.length > 0) || Buffer.isBuffer(obj.data);
   return hasMimetype && hasData;
 }
 
+// Backward compatibility alias
+const isMessageMedia = isMediaPayload;
+
 /**
- * Converts a legacy MessageMedia object and options into a Baileys message content payload.
+ * Converts an internal media object or legacy MessageMedia into a Baileys message content payload.
  *
- * @param {object} media - MessageMedia instance or media descriptor
+ * @param {object} media - Internal media descriptor or MessageMedia instance
  * @param {object} [options={}] - Message options (caption, fileName, sendAudioAsVoice, etc.)
  * @returns {object} Baileys AnyMessageContent payload
  */
-function convertMessageMediaToBaileysPayload(media, options = {}) {
+function convertMediaToBaileysPayload(media, options = {}) {
   const buffer = Buffer.isBuffer(media.data)
     ? media.data
     : Buffer.from(media.data || '', 'base64');
@@ -94,6 +100,9 @@ function convertMessageMediaToBaileysPayload(media, options = {}) {
   if (caption) payload.caption = caption;
   return payload;
 }
+
+// Backward compatibility alias
+const convertMessageMediaToBaileysPayload = convertMediaToBaileysPayload;
 
 /**
  * BaileysProviderAdapter
@@ -214,10 +223,10 @@ class BaileysProviderAdapter extends EventEmitter {
   }
 
   /**
-   * Sends a message to a recipient, handling text, MessageMedia, and normalized Baileys payloads.
+   * Sends a message to a recipient, handling text, internal media objects, MessageMedia, and normalized Baileys payloads.
    *
    * @param {string} target - Recipient phone or JID
-   * @param {string|object} payload - Text string, MessageMedia instance, or Baileys content object
+   * @param {string|object} payload - Text string, internal media object, MessageMedia instance, or Baileys content object
    * @param {object} [options={}] - Additional options (caption, fileName, etc.)
    * @returns {Promise<any>} Result from Baileys socket.sendMessage
    */
@@ -233,8 +242,8 @@ class BaileysProviderAdapter extends EventEmitter {
 
     if (typeof payload === 'string') {
       outgoingPayload = { text: payload };
-    } else if (isMessageMedia(payload)) {
-      outgoingPayload = convertMessageMediaToBaileysPayload(payload, options);
+    } else if (isMediaPayload(payload)) {
+      outgoingPayload = convertMediaToBaileysPayload(payload, options);
     } else if (payload && typeof payload === 'object') {
       // Baileys content payload passed directly
       outgoingPayload = { ...payload };
@@ -342,7 +351,9 @@ class BaileysProviderAdapter extends EventEmitter {
 module.exports = {
   BaileysProviderAdapter,
   normalizeJid,
+  isMediaPayload,
   isMessageMedia,
+  convertMediaToBaileysPayload,
   convertMessageMediaToBaileysPayload,
 };
 module.exports.default = BaileysProviderAdapter;

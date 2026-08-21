@@ -10,20 +10,23 @@ const { ConnectionStateManager } = require('../runtime/ConnectionStateManager');
 const QRManager = require('../runtime/QRManager');
 const connectionStates = require('../runtime/connectionStates');
 
-test('resolveProviderName returns wwebjs by default and normalizes valid values', () => {
-  assert.equal(resolveProviderName(), 'wwebjs');
-  assert.equal(resolveProviderName(''), 'wwebjs');
-  assert.equal(resolveProviderName(null), 'wwebjs');
-  assert.equal(resolveProviderName('wwebjs'), 'wwebjs');
-  assert.equal(resolveProviderName('WWEBJS'), 'wwebjs');
+test('resolveProviderName returns baileys by default and normalizes valid values', () => {
+  assert.equal(resolveProviderName(), 'baileys');
+  assert.equal(resolveProviderName(''), 'baileys');
+  assert.equal(resolveProviderName(null), 'baileys');
   assert.equal(resolveProviderName('baileys'), 'baileys');
+  assert.equal(resolveProviderName('BAILEYS'), 'baileys');
   assert.equal(resolveProviderName('  Baileys  '), 'baileys');
 });
 
-test('resolveProviderName throws deterministic error on unsupported provider', () => {
+test('resolveProviderName throws deterministic error on unsupported provider (including deprecated wwebjs)', () => {
+  assert.throws(
+    () => resolveProviderName('wwebjs'),
+    (err) => err.code === 'INVALID_WHATSAPP_PROVIDER' && err.message.includes('Only "baileys" is supported')
+  );
   assert.throws(
     () => resolveProviderName('telegram'),
-    (err) => err.code === 'INVALID_WHATSAPP_PROVIDER' && err.message.includes('Unsupported WhatsApp provider')
+    (err) => err.code === 'INVALID_WHATSAPP_PROVIDER' && err.message.includes('Only "baileys" is supported')
   );
   assert.throws(
     () => resolveProviderName('venom'),
@@ -31,64 +34,31 @@ test('resolveProviderName throws deterministic error on unsupported provider', (
   );
 });
 
-test('createWhatsAppClient returns wwebjs client by default and does not instantiate Baileys', () => {
-  let wwebjsCreated = false;
+test('createWhatsAppClient returns Baileys adapter by default and with injectable factory', () => {
   let baileysCreated = false;
 
   const client = createWhatsAppClient({
-    wwebjsClientFactory: () => {
-      wwebjsCreated = true;
-      return { provider: 'mock_wwebjs', initialize: async () => {} };
-    },
     baileysAdapterFactory: () => {
       baileysCreated = true;
       return { provider: 'mock_baileys' };
     },
   });
 
-  assert.equal(wwebjsCreated, true);
-  assert.equal(baileysCreated, false);
-  assert.equal(client.provider, 'mock_wwebjs');
+  assert.equal(baileysCreated, true);
+  assert.equal(client.provider, 'mock_baileys');
 });
 
-test('createWhatsAppClient returns wwebjs client when provider is explicitly wwebjs', () => {
-  let wwebjsCreated = false;
-  let baileysCreated = false;
-
-  const client = createWhatsAppClient({
-    provider: 'wwebjs',
-    wwebjsClientFactory: () => {
-      wwebjsCreated = true;
-      return { provider: 'mock_wwebjs' };
-    },
-    baileysAdapterFactory: () => {
-      baileysCreated = true;
-      return { provider: 'mock_baileys' };
-    },
-  });
-
-  assert.equal(wwebjsCreated, true);
-  assert.equal(baileysCreated, false);
-  assert.equal(client.provider, 'mock_wwebjs');
-});
-
-test('createWhatsAppClient returns BaileysProviderAdapter when provider is explicitly baileys and does not instantiate wwebjs', () => {
-  let wwebjsCreated = false;
+test('createWhatsAppClient returns BaileysProviderAdapter when provider is explicitly baileys', () => {
   let baileysCreated = false;
 
   const client = createWhatsAppClient({
     provider: 'baileys',
-    wwebjsClientFactory: () => {
-      wwebjsCreated = true;
-      return { provider: 'mock_wwebjs' };
-    },
     baileysAdapterFactory: () => {
       baileysCreated = true;
       return { provider: 'mock_baileys', refreshQR: async () => ({ qr: 'mock-qr' }) };
     },
   });
 
-  assert.equal(wwebjsCreated, false);
   assert.equal(baileysCreated, true);
   assert.equal(client.provider, 'mock_baileys');
 });
@@ -113,7 +83,11 @@ test('createWhatsAppClient instantiates real BaileysProviderAdapter when factory
   assert.equal(typeof client.refreshQR, 'function');
 });
 
-test('createWhatsAppClient throws deterministic error on invalid provider', () => {
+test('createWhatsAppClient throws deterministic error on deprecated wwebjs or invalid provider', () => {
+  assert.throws(
+    () => createWhatsAppClient({ provider: 'wwebjs' }),
+    (err) => err.code === 'INVALID_WHATSAPP_PROVIDER'
+  );
   assert.throws(
     () => createWhatsAppClient({ provider: 'invalid-provider' }),
     (err) => err.code === 'INVALID_WHATSAPP_PROVIDER'

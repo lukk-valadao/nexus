@@ -68,9 +68,9 @@ function resolveBotInternalHost(env = process.env) {
 }
 
 function resolveWhatsAppProvider(env = process.env) {
-  const provider = String(env.WHATSAPP_PROVIDER || 'wwebjs').trim().toLowerCase();
-  if (provider !== 'wwebjs' && provider !== 'baileys') {
-    const error = new Error(`Unsupported WhatsApp provider: "${provider}". Valid options are: "wwebjs", "baileys".`);
+  const provider = String(env.WHATSAPP_PROVIDER || 'baileys').trim().toLowerCase();
+  if (provider !== 'baileys') {
+    const error = new Error(`Unsupported WhatsApp provider: "${provider}". Only "baileys" is supported.`);
     error.code = 'INVALID_WHATSAPP_PROVIDER';
     throw error;
   }

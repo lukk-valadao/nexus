@@ -5,9 +5,12 @@ const EventEmitter = require('events');
 const {
   BaileysProviderAdapter,
   normalizeJid,
+  isMediaPayload,
   isMessageMedia,
+  convertMediaToBaileysPayload,
   convertMessageMediaToBaileysPayload,
 } = require('../whatsapp/adapter/baileysAdapter');
+const mediaHelper = require('../whatsapp/mediaHelper');
 const { BaileysWhatsAppChannel } = require('../whatsapp/BaileysWhatsAppChannel');
 const connectionStates = require('../runtime/connectionStates');
 const QRManager = require('../runtime/QRManager');
@@ -24,26 +27,33 @@ test('normalizeJid correctly handles various JID formats and raw phone numbers',
   assert.equal(normalizeJid(null), null);
 });
 
-test('isMessageMedia identifies valid media objects and rejects regular payloads', () => {
+test('isMediaPayload and isMessageMedia identify valid internal media and legacy media objects', () => {
+  // Internal media contract
+  assert.equal(isMediaPayload({ type: 'media', mimetype: 'image/jpeg', data: 'aGVsbG8=' }), true);
+  assert.equal(isMediaPayload(mediaHelper.fromBase64('image/png', 'aGVsbG8=', 'photo.png')), true);
+
+  // Legacy media structure
   assert.equal(isMessageMedia({ mimetype: 'image/jpeg', data: 'aGVsbG8=' }), true);
   assert.equal(isMessageMedia({ mimetype: 'application/pdf', data: Buffer.from('abc') }), true);
-  assert.equal(isMessageMedia({ text: 'hello' }), false);
-  assert.equal(isMessageMedia('hello'), false);
-  assert.equal(isMessageMedia(null), false);
+
+  // Rejections
+  assert.equal(isMediaPayload({ text: 'hello' }), false);
+  assert.equal(isMediaPayload('hello'), false);
+  assert.equal(isMediaPayload(null), false);
 });
 
-test('convertMessageMediaToBaileysPayload converts image, video, audio and documents', () => {
-  // Image
-  const imgMedia = { mimetype: 'image/png', data: 'aW1hZ2VkYXRh', filename: 'test.png' };
-  const imgPayload = convertMessageMediaToBaileysPayload(imgMedia, { caption: 'Foto bonita' });
+test('convertMediaToBaileysPayload converts internal media objects and legacy payloads', () => {
+  // Image (using internal media helper)
+  const imgMedia = mediaHelper.fromBase64('image/png', 'aW1hZ2VkYXRh', 'test.png');
+  const imgPayload = convertMediaToBaileysPayload(imgMedia, { caption: 'Foto bonita' });
   assert.equal(Buffer.isBuffer(imgPayload.image), true);
   assert.equal(imgPayload.image.toString('utf-8'), 'imagedata');
   assert.equal(imgPayload.mimetype, 'image/png');
   assert.equal(imgPayload.caption, 'Foto bonita');
 
   // Video
-  const vidMedia = { mimetype: 'video/mp4', data: 'dmlkZW9kYXRh' };
-  const vidPayload = convertMessageMediaToBaileysPayload(vidMedia, { caption: 'Video corte', gifPlayback: true });
+  const vidMedia = { type: 'media', mimetype: 'video/mp4', data: 'dmlkZW9kYXRh' };
+  const vidPayload = convertMediaToBaileysPayload(vidMedia, { caption: 'Video corte', gifPlayback: true });
   assert.equal(Buffer.isBuffer(vidPayload.video), true);
   assert.equal(vidPayload.video.toString('utf-8'), 'videodata');
   assert.equal(vidPayload.mimetype, 'video/mp4');
@@ -51,16 +61,16 @@ test('convertMessageMediaToBaileysPayload converts image, video, audio and docum
   assert.equal(vidPayload.gifPlayback, true);
 
   // Audio (Voice / PTT)
-  const audMedia = { mimetype: 'audio/ogg; codecs=opus', data: 'YXVkaW9kYXRh' };
-  const audPayload = convertMessageMediaToBaileysPayload(audMedia, { sendAudioAsVoice: true });
+  const audMedia = { type: 'media', mimetype: 'audio/ogg; codecs=opus', data: 'YXVkaW9kYXRh' };
+  const audPayload = convertMediaToBaileysPayload(audMedia, { sendAudioAsVoice: true });
   assert.equal(Buffer.isBuffer(audPayload.audio), true);
   assert.equal(audPayload.audio.toString('utf-8'), 'audiodata');
   assert.equal(audPayload.mimetype, 'audio/ogg; codecs=opus');
   assert.equal(audPayload.ptt, true);
 
-  // Document (e.g. license.jwt)
-  const docMedia = { mimetype: 'application/octet-stream', data: 'and0ZGF0YQ==', filename: 'license.jwt' };
-  const docPayload = convertMessageMediaToBaileysPayload(docMedia);
+  // Document (e.g. license.jwt via mediaHelper.fromBase64)
+  const docMedia = mediaHelper.fromBase64('application/octet-stream', 'and0ZGF0YQ==', 'license.jwt');
+  const docPayload = convertMediaToBaileysPayload(docMedia);
   assert.equal(Buffer.isBuffer(docPayload.document), true);
   assert.equal(docPayload.document.toString('utf-8'), 'jwtdata');
   assert.equal(docPayload.mimetype, 'application/octet-stream');
@@ -140,7 +150,7 @@ test('BaileysProviderAdapter - sendMessage() with structured Baileys payload pre
   assert.deepEqual(sent.payload, customPayload);
 });
 
-test('BaileysProviderAdapter - sendMessage() with MessageMedia converts properly with options', async () => {
+test('BaileysProviderAdapter - sendMessage() with mediaHelper internal media objects converts properly with options', async () => {
   let sent = null;
   const mockChannel = {
     sendMessage: async (target, payload) => {
@@ -151,12 +161,8 @@ test('BaileysProviderAdapter - sendMessage() with MessageMedia converts properly
 
   const adapter = new BaileysProviderAdapter({ channel: mockChannel });
 
-  // Simulating gallery image send from messageHandler.js
-  const imageMedia = {
-    mimetype: 'image/jpeg',
-    data: Buffer.from('cortefoto').toString('base64'),
-    filename: 'corte.jpg',
-  };
+  // Simulating gallery image created via mediaHelper.fromBase64
+  const imageMedia = mediaHelper.fromBase64('image/jpeg', Buffer.from('cortefoto').toString('base64'), 'corte.jpg');
 
   await adapter.sendMessage('5511999999999@c.us', imageMedia, { caption: 'Corte Degradê' });
 
@@ -166,12 +172,8 @@ test('BaileysProviderAdapter - sendMessage() with MessageMedia converts properly
   assert.equal(sent.payload.caption, 'Corte Degradê');
   assert.equal(sent.payload.mimetype, 'image/jpeg');
 
-  // Simulating license document send from messageHandler.js
-  const licenseMedia = {
-    mimetype: 'application/octet-stream',
-    data: Buffer.from('license-token').toString('base64'),
-    filename: 'license.jwt',
-  };
+  // Simulating license document created via mediaHelper.fromBase64
+  const licenseMedia = mediaHelper.fromBase64('application/octet-stream', Buffer.from('license-token').toString('base64'), 'license.jwt');
 
   await adapter.sendMessage('5511999999999@c.us', licenseMedia);
 
@@ -179,6 +181,33 @@ test('BaileysProviderAdapter - sendMessage() with MessageMedia converts properly
   assert.equal(Buffer.isBuffer(sent.payload.document), true);
   assert.equal(sent.payload.document.toString('utf-8'), 'license-token');
   assert.equal(sent.payload.fileName, 'license.jwt');
+});
+
+test('BaileysProviderAdapter - sendMessage() with legacy media payload converts properly with options', async () => {
+  let sent = null;
+  const mockChannel = {
+    sendMessage: async (target, payload) => {
+      sent = { target, payload };
+      return { status: 'sent' };
+    },
+  };
+
+  const adapter = new BaileysProviderAdapter({ channel: mockChannel });
+
+  // Simulating legacy media structure
+  const legacyMedia = {
+    mimetype: 'image/jpeg',
+    data: Buffer.from('cortefoto-legacy').toString('base64'),
+    filename: 'corte-legacy.jpg',
+  };
+
+  await adapter.sendMessage('5511999999999@c.us', legacyMedia, { caption: 'Corte Legacy' });
+
+  assert.equal(sent.target, '5511999999999@s.whatsapp.net');
+  assert.equal(Buffer.isBuffer(sent.payload.image), true);
+  assert.equal(sent.payload.image.toString('utf-8'), 'cortefoto-legacy');
+  assert.equal(sent.payload.caption, 'Corte Legacy');
+  assert.equal(sent.payload.mimetype, 'image/jpeg');
 });
 
 test('BaileysProviderAdapter - getChatById() returns chat object with working sendStateTyping()', async () => {
