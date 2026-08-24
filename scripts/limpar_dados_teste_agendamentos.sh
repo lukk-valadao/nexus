@@ -23,7 +23,7 @@ DB_PASSWORD="${DB_PASSWORD:-$(read_env_value DB_PASSWORD)}"
 
 DB_CONTAINER="${DB_CONTAINER_NAME:-$(docker compose ps -q db | xargs docker inspect --format '{{.Name}}' 2>/dev/null | sed 's#^/##' || true)}"
 if [[ -z "${DB_CONTAINER:-}" ]]; then
-  DB_CONTAINER="vkbot-db-1"
+  DB_CONTAINER="nexus-db-1"
 fi
 
 if [[ -z "${DB_USER:-}" || -z "${DB_NAME:-}" || -z "${DB_PASSWORD:-}" ]]; then

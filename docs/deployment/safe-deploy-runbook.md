@@ -1,193 +1,147 @@
-# Roteiro de Deploy Seguro
+# Roteiro de Deploy Seguro do Nexus
 
-Este arquivo descreve o processo seguro para atualizar e subir o projeto em producao, preservando banco e dados atuais.
+Este arquivo descreve o processo operacional seguro para atualizar e implantar o **Nexus** em produção na VPS, preservando o banco de dados PostgreSQL, volumes persistentes e sessões ativas.
 
 ## 1. Pré-requisitos
 
-- Acesso SSH a VPS: `<DEPLOY_USER>@<HOSTNAME>`
-- Projeto instalado em `<PROJECT_PATH>`
-- `docker` e `docker compose` instalados
-- Volume persistente PostgreSQL: `vkbot_pgdata`
-- Não remover volumes nem executar comandos destrutivos
-- Não usar `docker compose down -v`
+- Acesso SSH à VPS: `ubuntu@56.125.142.6` (ou `<DEPLOY_USER>@<HOSTNAME>`)
+- Diretório de aplicação: `/home/ubuntu/apps/nexus` (ou `<PROJECT_PATH>`)
+- `docker` e `docker compose` instalados e operacionais
+- Volume persistente PostgreSQL: `pgdata` (ou `nexus_pgdata`)
+- **Regra de Segurança:** NUNCA remover volumes ou executar comandos destrutivos
+- **Proibido:** `docker compose down -v` ou `docker volume rm`
 
 ## 2. Conectar na VPS
 
-Se precisar especificar a chave SSH privada:
-
 ```bash
-ssh -i <PROJECT_PATH>/.ssh/id_ed25519 <DEPLOY_USER>@<HOSTNAME>
+# Conexão SSH via chave privada
+ssh -i ~/.ssh/nexus_deploy_key ubuntu@56.125.142.6
+
+# Acessar diretório da aplicação
+cd /home/ubuntu/apps/nexus
 ```
 
-Em seguida:
-
-```bash
-cd <PROJECT_PATH>
-```
-
-Se voce ja estiver conectado na VPS, basta executar os comandos seguintes dentro de `<PROJECT_PATH>`.
-
-## 3. Auditoria antes do deploy
+## 3. Auditoria Pré-Deploy
 
 ```bash
 pwd
 
-# verificar estado Git
+# 1. Verificar estado do Git
 git status
 git branch --show-current
 git log --oneline -3
 git remote -v
 
-# verificar Docker e volumes
-docker ps -a --format 'table {{.ID}}\t{{.Names}}\t{{.Image}}\t{{.Status}}\t{{.Ports}}'
-docker volume ls
+# 2. Verificar integridade dos containers e volumes
 docker compose ps
+docker ps -a --format 'table {{.ID}}\t{{.Names}}\t{{.Image}}\t{{.Status}}\t{{.Ports}}'
+docker volume ls | grep -E 'pgdata|nexus'
 ```
 
 Verifique:
-- branch atual (`master` ou `main`)
-- se há alterações locais não commitadas
-- se o volume `vkbot_pgdata` está presente
-- se o banco `vkbot-db-1` está saudável
+- Branch atual (`production` para deploy em produção)
+- Se há alterações locais não commitadas
+- Se o volume `pgdata` do PostgreSQL está presente e intacto
+- Se o container de banco (`nexus-db-1` ou `db`) está saudável (`healthy`)
 
-## 4. Atualizar o código
+## 4. Backup Preventivo e Atualização do Código
 
-Antes do `git pull`, faça um backup leve do banco:
+Antes do deploy, realize um dump preventivo do banco:
 
 ```bash
-docker exec vkbot-db-1 pg_dump -U postgres postgres > backup_pre_deploy_$(date +%Y%m%d_%H%M%S).sql
+mkdir -p backups
+DB_CONTAINER=$(docker ps --format '{{.Names}}' | grep -E 'db-1|database' | head -n 1)
+DB_USER=$(grep '^DB_USER=' .env.api 2>/dev/null | cut -d '=' -f 2 || echo "nexus")
+DB_NAME=$(grep '^DB_NAME=' .env.api 2>/dev/null | cut -d '=' -f 2 || echo "nexus_data")
+
+docker exec "$DB_CONTAINER" pg_dump -U "$DB_USER" -d "$DB_NAME" > "backups/backup_pre_deploy_$(date +%Y%m%d_%H%M%S).sql"
 ```
 
-Antes de seguir, confirme que `.env` nao foi versionado por engano:
+Confirme que arquivos `.env` não foram versionados por engano:
 
 ```bash
 git status --ignored | grep .env
 git ls-files | grep -E '^\.env$|frontend/\.env$'
 ```
 
-Se aparecer `.env` no `git ls-files`, pare o deploy e corrija isso antes de continuar.
-
-Confirme a branch antes de puxar:
-
-- para a janela pós-legado, usar `production`
-  ```bash
-  git checkout production
-  git pull --ff-only origin production
-  ```
-
-Se `git status` mostrar alterações locais ou conflito, pare e resolva antes de continuar.
-
-## 5. Build e subida segura
-
-Para deploy com protecao do ShadowSec, confirme que as variaveis obrigatorias do backend estao definidas no `.env` da VPS.
+Atualize o código da branch de produção:
 
 ```bash
-COMPOSE_ARGS="-f docker-compose.yml"
-
-# Se o ambiente alvo inclui bots tenant-aware definidos em compose complementar,
-# inclua também o arquivo correspondente antes de usar --remove-orphans.
-COMPOSE_ARGS="-f docker-compose.yml -f docker-compose.bot-lab.yml"
-
-docker compose $COMPOSE_ARGS build --no-cache frontend
-docker compose $COMPOSE_ARGS build api worker
-docker compose $COMPOSE_ARGS config
-./scripts/check-no-legacy-bot.sh $COMPOSE_ARGS
-docker compose $COMPOSE_ARGS up -d --remove-orphans
-```
-
-Observacao:
-
-* o compose complementar com `bot_tenant_*` e uso de laboratorio ou ambientes que realmente tenham esses runtimes definidos
-* nao assumir que producao sempre deve usar `docker-compose.bot-lab.yml`; validar primeiro quais arquivos compose pertencem ao host alvo
-
-Não use:
-- `docker compose down -v`
-- `docker volume rm`
-- `docker system prune --volumes`
-
-## 6. Validação pós-deploy
-
-```bash
-docker ps -a --format 'table {{.ID}}\t{{.Names}}\t{{.Image}}\t{{.Status}}\t{{.Ports}}'
-docker compose ps
-docker compose logs --tail=100
-```
-
-Validar no navegador:
-- `http://<EC2_ELASTIC_IP>:8000/`
-- `http://<EC2_ELASTIC_IP>:8001/`
-
-## 7. Checklist final
-
-- [ ] Branch em produção correta
-- [ ] Commit atualizado
-- [ ] Containers `api`, `worker`, `frontend`, `redis` e `db` ativos
-- [ ] Volume `vkbot_pgdata` preservado
-- [ ] PostgreSQL ativo e saudável
-- [ ] Frontend acessível em `8000`
-- [ ] API responde em `8001`
-- [ ] Sem remoção de volume
-- [ ] Sem comandos destrutivos
-
-## 8. Observações importantes
-
-- Se houver modificações locais no repositório, não faça `git pull` sem salvar ou commitar essas alterações.
-- Nao alterar `.env` salvo necessidade real, mas garanta que as credenciais e segredos obrigatorios do backend estejam definidos em producao.
-- O runtime legado compartilhado foi removido. O compose principal não deve recriar o serviço `bot`.
-- Se algum container falhar, use `docker compose logs --tail=100` para diagnosticar antes de agir.
-- `.env` real deve ficar apenas na VPS; no Git use apenas `.env.example`.
-
-## 9. Execução recomendada (deploy ShadowSec)
-
-```bash
-ssh <DEPLOY_USER>@<HOSTNAME>
-cd <PROJECT_PATH>
-
-pwd
-git status
-git branch --show-current
-git log --oneline -3
-docker compose ps
-docker volume ls | grep vkbot_pgdata
-
-docker exec vkbot-db-1 pg_dump -U postgres postgres > backup_pre_shadowsec_$(date +%Y%m%d_%H%M%S).sql
-
-git status --ignored | grep .env
-git ls-files | grep -E '^\.env$|frontend/\.env$'
-
+git fetch origin
 git checkout production
 git pull --ff-only origin production
-
-COMPOSE_ARGS="-f docker-compose.yml"
-COMPOSE_ARGS="-f docker-compose.yml -f docker-compose.bot-lab.yml"
-
-docker compose $COMPOSE_ARGS build --no-cache frontend
-docker compose $COMPOSE_ARGS build api worker
-docker compose $COMPOSE_ARGS config
-./scripts/check-no-legacy-bot.sh $COMPOSE_ARGS
-docker compose $COMPOSE_ARGS up -d --remove-orphans
-
-docker compose ps
-docker compose logs --tail=100
 ```
 
-Depois validar:
-- `http://<EC2_ELASTIC_IP>:8000/`
-- `http://<EC2_ELASTIC_IP>:8001/`
+## 5. Build, Migrações e Inicialização Segura
 
-Para a janela de remocao pos-legado:
+```bash
+# 1. Definir argumentos de compose
+COMPOSE_ARGS="-f docker-compose.yml"
 
-* preferir deploy manual controlado via SSH com `nexus-key`
-* usar GitHub Actions apenas como capacidade documentada, nao como caminho operacional atual
+# Se o ambiente alvo incluir instâncias do laboratório de bots, adicione o override:
+# COMPOSE_ARGS="-f docker-compose.yml -f docker-compose.bot-lab.yml"
 
-## 10. Relatório de deploy sugerido
+# 2. Validação prévia de ausência de resíduos legados
+bash scripts/check-no-legacy-bot.sh $COMPOSE_ARGS
 
-Após o deploy, registre:
-- Branch em produção
-- Commit anterior
-- Commit atual
-- Containers ativos
-- Containers parados
-- Se o volume `vkbot_pgdata` está presente
-- Se o frontend e a API responderam
-- Qualquer erro relevante nos logs
+# 3. Build das imagens
+docker compose $COMPOSE_ARGS build --no-cache frontend
+docker compose $COMPOSE_ARGS build api worker
+
+# 4. Inicialização dos containers
+docker compose $COMPOSE_ARGS up -d --remove-orphans
+
+# 5. Execução formal de migrações
+docker compose exec -T api npm run migrate:up
+```
+
+## 6. Validação Pós-Deploy
+
+```bash
+# Verificar status dos serviços
+docker compose ps
+docker compose logs --tail=100 api
+docker compose logs --tail=100 worker
+
+# Validar health da API e frontend
+curl -f http://localhost:8101/health || curl -f http://localhost:8001/health
+curl -f http://localhost:8100/login || curl -f http://localhost:8000/login
+
+# Executar script de validação de produção
+bash scripts/production-validation.sh
+```
+
+## 7. Checklist Final
+
+- [ ] Branch `production` atualizada e alinhada com `origin/production`
+- [ ] Backup do banco concluído com sucesso em `backups/`
+- [ ] Containers ativos: `nexus-api-1`, `nexus-worker-1`, `nexus-frontend-1`, `nexus-db-1`, `nexus-redis-1`
+- [ ] Volume persistente de dados preservado
+- [ ] Migrações formais aplicadas com `npm run migrate:up`
+- [ ] API respondendo 200 OK no endpoint `/health`
+- [ ] Painel Web acessível no navegador
+- [ ] `check-no-legacy-bot.sh` executado com sucesso
+- [ ] Zero comandos destrutivos executados
+
+## 8. Procedimento de Rollback
+
+Caso ocorra regressão crítica após a subida:
+
+1. Identificar o commit anterior saudável:
+   ```bash
+   git log --oneline -5
+   ```
+2. Retornar ao commit anterior:
+   ```bash
+   git checkout <commit-anterior-estavel>
+   ```
+3. Reconstruir e subir os serviços:
+   ```bash
+   docker compose build frontend api worker
+   docker compose up -d
+   ```
+4. Se necessário reverter migrações:
+   ```bash
+   docker compose exec -T api npm run migrate:down
+   ```
+5. Notificar a equipe e registrar incidente em `docs/reports/`.

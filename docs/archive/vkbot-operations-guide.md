@@ -1,8 +1,13 @@
-# VKBot — Guia de Operação, Desenvolvimento e Deploy
+# VKBot — Guia de Operação, Desenvolvimento e Deploy (Legado / Histórico)
+
+> [!WARNING]
+> **DOCUMENTAÇÃO HISTÓRICA / ARQUIVADA**
+> Esta documentação descreve uma versão/fase anterior do projeto (VKBot) e é mantida exclusivamente como registro histórico da evolução do ecossistema. Ela **não** representa a arquitetura, stack nem os procedimentos operacionais atuais do Nexus.
+> Para o guia operacional oficial e atualizado do Nexus, consulte [docs/operations/nexus-operations-guide.md](../operations/nexus-operations-guide.md).
 
 ## Objetivo
 
-Este documento existe para preservar o conhecimento operacional do projeto.
+Este documento existe para preservar o registro histórico operacional do projeto VKBot.
 
 Ele deve permitir que qualquer desenvolvedor entenda:
 

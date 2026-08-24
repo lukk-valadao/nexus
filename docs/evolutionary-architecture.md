@@ -1,4 +1,8 @@
-# Nexus - Fase 0 de Governanca Arquitetural
+# Nexus — Fase 0 de Governança Arquitetural (Registro de Fundação)
+
+> [!NOTE]
+> Este documento registra o baseline de governança arquitetural aprovado no início do Nexus (Fase 0).
+> Para o guia completo e contínuo de evolução da arquitetura do Nexus, consulte [docs/architecture/evolutionary-architecture.md](architecture/evolutionary-architecture.md).
 
 ## Objetivo
 

@@ -1,69 +1,35 @@
-1. Arquitetura evolutiva, não arquitetura de astronauta
-Um dos melhores pontos:
-não se projeta para 1 milhão de usuários no dia 1.
-Isso é extremamente importante.
-Muitos desenvolvedores cometem o erro de construir:
-Kubernetes
-Microserviços
-Kafka
-Redis Cluster
-Multi-region
-Event Sourcing
-para uma aplicação que possui:
-10 usuários
-Nossa regra será:
-Projetar para o estágio atual,
-mas documentar o caminho de evolução.
-Exatamente o que estamos fazendo com VKBot e Nexus.
+# Princípios de Arquitetura Evolutiva e Escalabilidade — Nexus
 
-2. Toda decisão arquitetural deve ter justificativa
-Vou passar a questionar sempre:
-Por que?
-Antes de recomendar:
-Como?
-Exemplo:
-Errado:
-Vamos colocar RabbitMQ.
-Correto:
-Existe processamento assíncrono?
-Existe gargalo?
-Existe necessidade real?
-Se a resposta for não:
-Não implementar RabbitMQ ainda.
+## 1. Arquitetura evolutiva, não arquitetura de astronauta
+Não se projeta para 1 milhão de usuários no dia 1.
+Muitos desenvolvedores cometem o erro de construir Kubernetes, Microserviços, Kafka, Redis Cluster, Multi-region e Event Sourcing para uma aplicação em estágio inicial.
 
-3. Identificação constante de pontos únicos de falha
-O vídeo bate muito nesse conceito.
-Para nós isso vira regra:
-Sempre analisar:
-Single Point of Failure
-(SPOF)
-Exemplos:
-Banco único
-Risco:
-queda total da operação
-VPS única
-Risco:
-indisponibilidade total
-Bot único
-Risco:
-paralisação do atendimento
+Nossa regra no **Nexus**:
+> Projetar para o estágio atual, documentando e preparando claramente o caminho de evolução.
 
-4. Escalabilidade deve ser planejada desde o início
-Não significa implementar.
-Significa documentar.
-Exemplo:
-Hoje VKBot:
-1 VPS
-1 PostgreSQL
-1 API
-1 Bot
-Perfeitamente adequado.
-Mas devemos manter documentação para futura evolução:
-Load Balancer
-Read Replicas
-Cache
-Mensageria
-Multi-região
+## 2. Toda decisão arquitetural deve ter justificativa
+Sempre questionar *Por quê?* antes de *Como?*.
+Se não houver gargalo comprovado ou necessidade real imediata, não introduzir complexidade desnecessária.
+
+## 3. Identificação constante de pontos únicos de falha (SPOF)
+Sempre analisar riscos como:
+- Banco único $\rightarrow$ Mitigado por backups consistentes e preparação para Read Replicas (ADR-009 / DatabaseRouter).
+- VPS única $\rightarrow$ Mitigado por automação de deploy e imagens Docker padronizadas.
+- Bot único $\rightarrow$ Resolvido na Fase 8 com conteinerização isolada por tenant (1 container por empresa).
+
+## 4. Escalabilidade deve ser planejada desde o início
+Não significa super-dimensionar; significa arquitetar para permitir escala horizontal e vertical:
+- **Estágio Atual do Nexus:**
+  - 1 VPS / Host Docker
+  - 1 PostgreSQL 15 com migrações formais
+  - 1 API Express com separação de contexto de tenant
+  - 1 Worker dedicado com BullMQ e Redis 7
+  - Instâncias de Bot WhatsApp Baileys isoladas por tenant
+- **Evoluções Documentadas e Preparadas:**
+  - Load Balancer reverso
+  - Read Replicas de Banco de Dados
+  - Cache segregado por Tenant (Redis)
+  - Filas de processamento assíncrono (BullMQ)
 
 5. Performance não é apenas código
 Essa é uma lição que poucos desenvolvedores entendem.

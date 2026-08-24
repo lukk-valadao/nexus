@@ -1,8 +1,11 @@
-# Deploy Handover Checklist
+# Deploy Handover Checklist (Registro Histórico)
 
-Use este checklist para padronizar passagem de contexto entre pessoas antes do deploy.
+> [!NOTE]
+> **DOCUMENTO HISTÓRICO DE AUDITORIA DEVSECOPS**
+> Este documento registra o checklist inicial de entrega de deploy formulado durante a fase inicial do Barber Bot / VKBot.
+> Para o roteiro oficial e atualizado de deploy do Nexus, consulte [docs/deployment/safe-deploy-runbook.md](../../deployment/safe-deploy-runbook.md).
 
-## Produção Atual
+## Produção à Época da Auditoria
 
 * **Servidor:** Oracle Cloud VPS
 * **Sistema:** Ubuntu 22.04

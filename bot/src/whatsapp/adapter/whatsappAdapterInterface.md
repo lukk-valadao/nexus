@@ -86,7 +86,7 @@ O adapter intercepta instâncias de `MessageMedia` ou objetos equivalentes `{ mi
 
 ## 4. Regras de Normalização de JID
 
-Função [`normalizeJid(target)`](file:///home/shadows/projects/nexus/bot/src/whatsapp/adapter/baileysAdapter.js#L13):
+Função [`normalizeJid(target)`](./baileysAdapter.js):
 - `5511999999999@c.us` → `5511999999999@s.whatsapp.net`
 - `5511999999999@s.whatsapp.net` → `5511999999999@s.whatsapp.net`
 - `5511999999999:1@s.whatsapp.net` (device LID/JID) → `5511999999999@s.whatsapp.net`

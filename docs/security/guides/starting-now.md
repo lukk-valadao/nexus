@@ -1,8 +1,13 @@
-# 🚀 COMEÇAR AGORA - Primeiros 60 Minutos
+# 🚀 COMEÇAR AGORA - Primeiros 60 Minutos (Registro Histórico — Maio/2026)
 
-**Tempo total:** 60 minutos  
-**Objetivo:** Entender o problema e iniciar correção  
-**Resultado:** Phase 0 iniciada (secrets rotation)  
+> [!NOTE]
+> **DOCUMENTO HISTÓRICO DE AUDITORIA DEVSECOPS**
+> Este documento registra o guia de ação imediata formulado durante a auditoria inicial de maio de 2026 (Phase 0). Ele é preservado para histórico de processos.
+> Para o guia operacional e de segurança atual do Nexus, consulte [docs/security/README.md](../README.md) e [docs/operations/nexus-operations-guide.md](../../operations/nexus-operations-guide.md).
+
+**Tempo total estimado à época:** 60 minutos  
+**Objetivo original:** Entender o problema e iniciar correção de segurança  
+**Resultado:** Phase 0 concluída com sucesso  
 
 ---
 

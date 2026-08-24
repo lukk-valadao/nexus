@@ -199,18 +199,35 @@ Estado implementado:
 * API Administrativa buscando o QR Code dinamicamente do container do bot via `GET /internal/bot/qr` protegido por `x-internal-api-key`.
 * Banco de dados PostgreSQL 100% limpo de payloads pesados de imagens binárias.
 
-Minha decisão técnica principal
+Atualização pós-Fase 8.5 a 8.7 — Entrada de Produto e Remoção Física do Bot Legado
 
-Eu seguiria com:
+Estado implementado:
+* Camada de entrada controlada (`/api/public/signup` e `/api/public/platform-entry`) sem provisionamento cego.
+* Fluxo de aprovação administrativa de cadastros (`company_registration_requests`).
+* Remoção física definitiva do container compartilhado `nexus-bot-1` do `docker-compose.yml`.
+* Script de guardrail `scripts/check-no-legacy-bot.sh` integrado para impedir retorno de configurações legadas.
 
-Banco compartilhado + company_id como tenant_id canônico
+Atualização pós-Fase 9 — Frontend Tenant-Aware & Normalização de Permissões
 
-Não criaria banco por cliente nem schema por cliente agora.
+Estado implementado:
+* Normalização de autenticação no frontend com JWT contendo `company_id` canônico.
+* Shell administrativo e layout com suporte completo a contexto de tenant.
+* Dashboard, Agendamentos, Financeiro e Configurações (Settings) totalmente segregados por tenant.
+* Normalização de papéis (roles: `admin`, `staff`, `manager`) e matriz de permissões segura.
 
-E também adotaria esta regra de ouro:
+Atualização pós-Fase P1.2 — Migração Baileys e Remoção Completa do WWebJS / Puppeteer
 
-Antes de nova feature grande:
-migrations + tenant context + settings tenant-aware.
+Estado implementado:
+* Substituição de `whatsapp-web.js` por `@whiskeysockets/baileys` (v7) como único provider suportado.
+* Eliminação de dependências pesadas de Chromium, GUI e Puppeteer.
+* Redução de mais de 85% no consumo de memória RAM por instância de bot.
+* Suporte agnóstico a mídias via `mediaHelper.js` e reconexão resiliente com backoff exponencial.
 
-Sem isso, qualquer evolução futura — IA, campanha, central de inteligência, multiempresa — vai nascer em cima de areia movediça.
+## Princípio Arquitetural Consolidado
+
+1. **Banco Compartilhado com `company_id` (UUID) canônico.**
+2. **Migrations Formais e versionadas via `node-pg-migrate` (sem DDL runtime).**
+3. **Tenant Context Imutável derivado estritamente do JWT ou header autenticado.**
+4. **Isolamento de Processos de Bot: 1 container por tenant via Baileys.**
+5. **Filas e Cache com Namespaces Segregados por Tenant no Redis 7.**
 

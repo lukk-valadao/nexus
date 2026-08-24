@@ -1,8 +1,12 @@
-# Multitenancy do Nexus
+# Diretriz de Arquitetura Multi-Tenant — Nexus
 
-## Decisao base
+> [!NOTE]
+> Esta é a especificação geral de multi-tenancy da plataforma Nexus (API, Banco de Dados, Autenticação e Sessão).
+> Para detalhes específicos sobre o isolamento do runtime dos bots WhatsApp, consulte [docs/architecture/multitenancy.md](architecture/multitenancy.md).
 
-O Nexus adotara `company_id` como tenant canonico.
+## Decisão Base
+
+O Nexus adota `company_id` (UUID v4) como identificador canônico de tenant.
 
 Nesta fase, a decisao e documental. Nao ha autorizacao para iniciar o multi-tenant operacional.
 

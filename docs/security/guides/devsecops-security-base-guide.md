@@ -241,6 +241,4 @@ Se um input pode ser controlado por usuário:
 
 ---
 
-# 🛡️ Status
-
-Este documento serve como base obrigatória para desenvolvimento seguro contínuo dentro do ecossistema WhataBotz
+Este documento serve como base obrigatória para desenvolvimento seguro contínuo dentro do ecossistema Nexus.

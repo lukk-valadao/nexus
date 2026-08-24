@@ -1,6 +1,11 @@
-# 🗂️ ESTRUTURA DE ARQUIVOS - DevSecOps Implementation
+# 🗂️ ESTRUTURA DE ARQUIVOS - DevSecOps Implementation (Registro Histórico — Maio/2026)
 
-```
+> [!NOTE]
+> **DOCUMENTO HISTÓRICO DE ESTRUTURAÇÃO DEVSECOPS**
+> Este documento registra o mapeamento inicial de arquivos e planos de refatoração de segurança de 26 de maio de 2026 (fase `barber-main` / `.sec`).
+> Para a estrutura real e oficial do repositório Nexus, consulte a seção de Estrutura no [README.md](../../../README.md) principal.
+
+```text
 barber-main/
 │
 ├── README.md

@@ -1,14 +1,19 @@
-Nexus - Guia de Operacao, Desenvolvimento e Deploy
-Objetivo
-Este documento existe para preservar o conhecimento operacional do projeto. O mesmo e uma evolucao do projeto VkBot.
-Ele deve permitir que qualquer desenvolvedor entenda:
-Como o sistema funciona.
-Como desenvolver localmente.
-Como publicar alterações.
-Como diagnosticar problemas.
-Como evitar incidentes em produção.
+# Nexus — Guia de Operação, Desenvolvimento e Deploy
 
-Arquitetura Geral
+## Objetivo
+
+Este documento existe para orientar a operação, o desenvolvimento e o deployment seguro da plataforma **Nexus SaaS**.
+
+Ele permite que qualquer desenvolvedor ou operador compreenda:
+- Como o sistema funciona arquiteturalmente.
+- Como desenvolver e testar localmente.
+- Como publicar alterações com segurança.
+- Como diagnosticar problemas e monitorar serviços.
+- Como evitar incidentes operacionais em produção.
+
+---
+
+## Arquitetura Geral
 O sistema é composto por servicos principais de aplicacao e runtimes tenant-aware:
 Frontend
 Responsável pela interface administrativa.

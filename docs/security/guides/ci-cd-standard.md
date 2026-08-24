@@ -1,8 +1,11 @@
-# CI/CD Standard - Barber Bot
+# CI/CD Standard - Barber Bot (Registro Histórico)
 
-Este documento padroniza o fluxo de entrega para equipes trabalhando em paralelo no projeto.
+> [!NOTE]
+> **DOCUMENTO HISTÓRICO DE AUDITORIA DEVSECOPS**
+> Este documento registra o padrão de entrega formulado durante a fase inicial de auditoria de segurança prévia ao Nexus (projeto Barber Bot / VKBot).
+> Para o padrão de CI/CD e workflows oficiais e atualizados do Nexus, consulte [docs/deployment/github-actions.md](../../deployment/github-actions.md) e [docs/deployment/git-and-release-flow.md](../../deployment/git-and-release-flow.md).
 
-## Produção Atual
+## Produção à Época da Auditoria
 
 * **Servidor:** Oracle Cloud VPS
 * **Sistema:** Ubuntu 22.04

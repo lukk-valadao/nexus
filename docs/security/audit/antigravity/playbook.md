@@ -1,12 +1,12 @@
 # Security Audit Playbook for Antigravity
 
 ## Goal
-Audit the WhataBotz repository (Node.js, WhatsApp Web JS, Dockerode) for security issues, with specific focus on licensing integrity (HWID), infrastructure isolation (Docker Socket), and AI-flow bypass risks.
+Audit the Nexus repository (Node.js 20, Express 4, Baileys WhatsApp provider, PostgreSQL 15, Redis 7, BullMQ, Dockerode) for security issues, with specific focus on multi-tenant isolation (`company_id`), licensing integrity (HWID), infrastructure isolation (Docker Socket), and AI-flow bypass risks (PromptGuard).
 
 ## Inputs
-- the WhataBotz repository
-- database schema (`infra/init.sql`)
-- container configuration (`docker-compose.yml`)
+- the Nexus repository
+- database schema & migrations (`infra/init.sql`, `api/migrations/`)
+- container configuration (`docker-compose.yml`, `docker-compose.bot-lab.yml`)
 
 ## Outputs
 Produce a markdown report with these sections:

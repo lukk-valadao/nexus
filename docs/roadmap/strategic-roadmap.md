@@ -1,6 +1,11 @@
-# Roadmap Estratégico VKBot
+# Roadmap Estratégico VKBot (Registro Histórico)
 
-## Estado Atual do Projeto
+> [!NOTE]
+> **DOCUMENTO HISTÓRICO DE PLANEJAMENTO**
+> Este documento registra o planejamento estratégico inicial da fase pré-Nexus (projeto VKBot), onde as primeiras bases modulares do Nexus foram concebidas. Ele é mantido para fins de rastreabilidade histórica e não reflete o roadmap técnico nem o estado atual da plataforma Nexus.
+> Para o roadmap e arquitetura atuais do Nexus, consulte [docs/roadmap/multitenancy-roadmap.md](multitenancy-roadmap.md) e [docs/architecture/evolutionary-architecture.md](../architecture/evolutionary-architecture.md).
+
+## Estado Original do Projeto à Época
 
 O VKBot deixou de ser apenas um bot de WhatsApp e hoje funciona como uma plataforma operacional para gestão de barbearias.
 

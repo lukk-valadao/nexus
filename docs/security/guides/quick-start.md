@@ -1,6 +1,11 @@
-# 🚀 QUICK START - DevSecOps Implementation
+# 🚀 QUICK START - DevSecOps Implementation (Registro Histórico)
 
-## Fase 0: Pré-requisitos (Hoje)
+> [!NOTE]
+> **DOCUMENTO HISTÓRICO DE AUDITORIA DEVSECOPS (MAIO/2026)**
+> Este documento registra o roteiro inicial de implantação de controles de segurança (JWT, Zod, PromptGuard, AES-256) realizado na fase inicial do projeto. Os controles descritos foram posteriormente integrados à arquitetura do Nexus e ao pacote reutilizável ShadowSec.
+> Para a documentação atual de segurança e execução, consulte [docs/security/README.md](../README.md) e o [README.md](../../../README.md) principal.
+
+## Fase 0: Pré-requisitos (Histórico)
 
 ### 1️⃣ Verificar Ambiente
 

@@ -1,6 +1,11 @@
-# 📊 DIAGRAMAS VISUAIS - WhataBotz DevSecOps Refactoring
+# 📊 DIAGRAMAS VISUAIS - WhataBotz DevSecOps Refactoring (Registro Histórico — Maio/2026)
 
-## Mermaid Diagrams para visualizar plano
+> [!NOTE]
+> **DOCUMENTO HISTÓRICO DE DIAGRAMAS DEVSECOPS**
+> Este documento registra os diagramas conceituais da refatoração de segurança de 20 dias elaborada em maio de 2026 para o WhataBotz.
+> Para os diagramas arquiteturais e de fluxo atuais do Nexus, consulte o [README.md](../../../README.md) principal e [docs/architecture/evolutionary-architecture.md](../../architecture/evolutionary-architecture.md).
+
+## Diagramas Históricos do Plano Original
 
 ### 1. Timeline do Plano (Gantt)
 

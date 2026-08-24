@@ -1,8 +1,12 @@
-# 🎯 VISÃO GERAL EXECUTIVA - DevSecOps Barber Project
+# 🎯 VISÃO GERAL EXECUTIVA - DevSecOps Barber Project (Registro Histórico — Maio/2026)
 
-**Data:** 26 de maio de 2026  
-**Tempo Investido:** ~3 horas de análise + scaffolding  
-**Status:** ✅ **PRONTO PARA FASE 1**  
+> [!NOTE]
+> **DOCUMENTO HISTÓRICO DE AUDITORIA E SCAFFOLDING**
+> Este documento registra o sumário executivo da implementação dos controles DevSecOps originais de maio de 2026, cujos resultados culminaram na arquitetura de segurança atual do Nexus e no pacote ShadowSec.
+> Para o estado atual de segurança, consulte [docs/security/README.md](../README.md).
+
+**Data Original:** 26 de maio de 2026  
+**Status Original:** ✅ **PRONTO PARA FASE 1 (Concluída)**  
 
 ---
 

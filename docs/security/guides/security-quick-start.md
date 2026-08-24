@@ -1,6 +1,11 @@
-# 🚨 RESUMO EXECUTIVO - DevSecOps Audit WhataBotz
+# 🚨 RESUMO EXECUTIVO - DevSecOps Audit WhataBotz (Registro Histórico — Maio/2026)
 
-## Status: 🔴 BLOQUEADO PARA REFATORAÇÃO
+> [!NOTE]
+> **DOCUMENTO HISTÓRICO DE AUDITORIA INICIAL**
+> Este documento registra o sumário executivo da primeira auditoria DevSecOps realizada em maio de 2026 no repositório WhataBotz, que deu origem aos controles de segurança hoje incorporados no Nexus e no ShadowSec. Ele é mantido exclusivamente como registro histórico.
+> Para o estado e controles de segurança atuais do Nexus, consulte [docs/security/README.md](../README.md).
+
+## Status à Época da Auditoria: 🔴 BLOQUEADO PARA REFATORAÇÃO
 
 **Risco Geral:** CRÍTICO (3/10 conformidade)  
 **Tempo de Correção:** 20-25 dias  
