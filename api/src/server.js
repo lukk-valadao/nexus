@@ -639,6 +639,10 @@ async function ensureLegacyTables() {
         CREATE UNIQUE INDEX IF NOT EXISTS idx_appointment_notifications_unique_new_appointment
             ON appointment_notifications (appointment_id, professional_id, type)
             WHERE type = 'new_appointment';
+
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_appointment_notifications_reminders_unique
+            ON appointment_notifications (company_id, appointment_id, type)
+            WHERE type IN ('reminder_24h', 'reminder_2h');
     `);
 
     // Garante colunas na tabela products
@@ -932,11 +936,14 @@ async function recordSecurityEvent(req, eventInput) {
         });
 
         await securityEventStore.append(event);
-        NotificationService.broadcast({
-            type: 'SHADOWSEC_EVENT',
-            data: event,
-            timestamp: new Date(),
-        });
+        const companyId = req.tenant?.companyId || req.user?.company_id || event.metadata?.companyId || null;
+        if (companyId) {
+            NotificationService.broadcastToTenant(companyId, {
+                type: 'SHADOWSEC_EVENT',
+                data: event,
+                timestamp: new Date(),
+            });
+        }
         return event;
     } catch (err) {
         console.error('[SHADOWSEC] Failed to record security event:', err.message);
@@ -1081,11 +1088,17 @@ function buildQualifiedTenantClause(companyId, qualifiedColumn, options = {}) {
 
 function broadcastNewAppointmentEvent(appointment) {
     if (!appointment?.id) return;
+    const companyId = appointment.company_id || appointment.companyId || null;
+    if (!companyId) {
+        console.warn('[SSE] broadcastNewAppointmentEvent: missing company_id on appointment:', appointment.id);
+        return;
+    }
 
-    NotificationService.broadcast({
+    NotificationService.broadcastToTenant(companyId, {
         type: 'NEW_APPOINTMENT',
         data: {
             id: appointment.id,
+            company_id: companyId,
             cliente: appointment.customer_name || null,
             servico: appointment.service_name || null,
             data: appointment.appointment_date || null,
@@ -1406,6 +1419,10 @@ app.post(
 // === ROTAS DE EVENTOS EM TEMPO REAL (SSE) ===
 // Endpoint para o Frontend ouvir eventos
 app.get('/api/events/stream', (req, res) => {
+    const companyId = req.tenant?.companyId || req.user?.company_id || req.user?.companyId;
+    if (!companyId) {
+        return res.status(403).json({ error: 'Tenant context is required for SSE connection' });
+    }
     NotificationService.addClient(req, res);
 });
 
@@ -1415,11 +1432,16 @@ app.post('/api/internal/notify', validateBody(internalNotifySchema), async (req,
     const { type, data } = req.body;
     if (!type) return res.status(400).json({ error: 'Type is required' });
 
+    const companyId = req.tenant?.companyId || data?.companyId || data?.company_id || null;
+    if (!companyId) {
+        return res.status(400).json({ error: 'Tenant company_id is required for notification' });
+    }
+
     if (type === 'SHADOWSEC_EVENT') {
         try {
             const event = observability.serializeEvent(data);
             await securityEventStore.append(event);
-            NotificationService.broadcast({ type, data: event, timestamp: new Date() });
+            NotificationService.broadcastToTenant(companyId, { type, data: event, timestamp: new Date() });
             return res.json({ success: true, eventId: event.id });
         } catch (err) {
             console.error('[SHADOWSEC] Failed to persist event:', err.message);
@@ -1427,7 +1449,7 @@ app.post('/api/internal/notify', validateBody(internalNotifySchema), async (req,
         }
     }
     
-    NotificationService.broadcast({ type, data, timestamp: new Date() });
+    NotificationService.broadcastToTenant(companyId, { type, data, timestamp: new Date() });
     res.json({ success: true });
 });
 

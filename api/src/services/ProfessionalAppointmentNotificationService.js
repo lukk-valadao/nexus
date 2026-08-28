@@ -108,6 +108,40 @@ function buildRescheduledAppointmentMessage(appointment) {
   ].join('\n');
 }
 
+function buildReminder24hMessage(appointment) {
+  const customerGreeting = appointment.customer_name ? `Olá, *${appointment.customer_name}*!` : 'Olá!';
+  return [
+    '⏰ *Lembrete de Agendamento (Amanhã)*',
+    '',
+    customerGreeting,
+    'Passando para lembrar que você tem um horário agendado conosco para amanhã:',
+    '',
+    `✂️ *Serviço:* ${appointment.service_name || '-'}`,
+    `📅 *Data:* ${formatAppointmentDate(appointment.appointment_date)}`,
+    `🕒 *Horário:* ${formatAppointmentTime(appointment.appointment_time)}`,
+    `💈 *Profissional:* ${appointment.professional_name || 'Qualquer Disponível'}`,
+    '',
+    'Aguardamos sua presença! Caso precise remarcar ou cancelar, favor nos avisar por aqui.',
+  ].join('\n');
+}
+
+function buildReminder2hMessage(appointment) {
+  const customerGreeting = appointment.customer_name ? `Olá, *${appointment.customer_name}*!` : 'Olá!';
+  return [
+    '⏰ *Seu agendamento é daqui a pouco!*',
+    '',
+    customerGreeting,
+    'Faltam apenas 2 horas para o seu atendimento:',
+    '',
+    `✂️ *Serviço:* ${appointment.service_name || '-'}`,
+    `📅 *Data:* ${formatAppointmentDate(appointment.appointment_date)}`,
+    `🕒 *Horário:* ${formatAppointmentTime(appointment.appointment_time)}`,
+    `💈 *Profissional:* ${appointment.professional_name || 'Qualquer Disponível'}`,
+    '',
+    'Estamos te esperando!',
+  ].join('\n');
+}
+
 const { BotDiscoveryService } = require('./botDiscoveryService');
 const { BotRoutingService } = require('./botRoutingService');
 
@@ -204,6 +238,285 @@ class ProfessionalAppointmentNotificationService {
       });
 
       return this.notifyAppointmentEvent(appointment, type);
+    }
+  }
+
+  isAppointmentEligibleForReminder(appointment) {
+    if (!appointment || !appointment.status) return false;
+    const status = String(appointment.status).trim().toLowerCase();
+    return status === 'scheduled' || status === 'confirmed';
+  }
+
+  async enqueueReminderNotification(appointmentInput, type = 'reminder_24h', options = {}) {
+    const appointment = await this.loadAppointment(appointmentInput);
+    if (!appointment?.id) {
+      this.logger.info?.('[NOTIFY] Skipping reminder queueing: appointment not found', {
+        appointmentId: appointmentInput?.id || null,
+        type,
+      });
+      return { status: 'skipped', reason: 'appointment_not_found' };
+    }
+
+    if (!this.isAppointmentEligibleForReminder(appointment)) {
+      this.logger.info?.('[NOTIFY] Skipping reminder queueing: ineligible status', {
+        appointmentId: appointment.id,
+        status: appointment.status,
+        type,
+      });
+      return { status: 'skipped', reason: `ineligible_status:${appointment.status}` };
+    }
+
+    const companyId = this.requireCompanyId(appointment.company_id || appointmentInput?.company_id || appointmentInput?.companyId);
+    const recipientRaw = appointment.customer_phone || appointment.phone_id || '';
+    const recipientDigits = normalizeWhatsAppDigits(recipientRaw);
+    if (!recipientDigits || !isValidWhatsAppDigits(recipientDigits)) {
+      this.logger.info?.('[NOTIFY] Skipping reminder queueing: invalid customer phone', {
+        appointmentId: appointment.id,
+        type,
+        recipient: recipientRaw,
+      });
+      return { status: 'skipped', reason: 'invalid_customer_phone' };
+    }
+
+    const requestId = options.requestId || appointmentInput?.requestId || null;
+    const requestedBy = options.requestedBy || appointmentInput?.requestedBy || 'scheduler';
+
+    try {
+      const { enqueueNotificationDispatchJob } = require('../jobs/notificationJobs');
+      const { getNotificationDispatchQueue } = require('../jobs/queueRegistry');
+      const queue = options.queue || getNotificationDispatchQueue(this.env);
+
+      return await enqueueNotificationDispatchJob({
+        queue,
+        pool: this.pool,
+        companyId,
+        notificationType: type,
+        appointmentId: appointment.id,
+        professionalId: null,
+        requestedBy,
+        requestId,
+        logger: this.logger,
+        env: this.env,
+      });
+    } catch (error) {
+      if (error.code === 'NOTIFICATION_COMPANY_ID_REQUIRED' || error.code === 'NOTIFICATION_COMPANY_ID_INVALID_UUID') {
+        throw error;
+      }
+
+      const errorText = String(error.message || '').toLowerCase();
+      if (errorText.includes('already waiting') || errorText.includes('already exists') || errorText.includes('duplicate')) {
+        this.logger.info?.('[NOTIFY] Duplicate reminder job skipped', {
+          appointmentId: appointment.id,
+          type,
+          companyId,
+          requestId,
+        });
+        return { status: 'skipped', reason: 'duplicate_notification' };
+      }
+
+      this.logger.warn?.('[NOTIFY] Queue unavailable, falling back to sync delivery for reminder', {
+        appointmentId: appointment.id,
+        type,
+        companyId,
+        requestId,
+        error: error.message,
+      });
+
+      return this.notifyReminderEvent(appointment, type, options);
+    }
+  }
+
+  async claimReminderLog(appointment, recipientDigits, type) {
+    const existing = await this.pool.query(
+      `SELECT id, status
+         FROM appointment_notifications
+        WHERE company_id = $1
+          AND appointment_id = $2
+          AND type = $3
+        LIMIT 1`,
+      [appointment.company_id, appointment.id, type]
+    );
+
+    if (existing.rowCount > 0) {
+      const row = existing.rows[0];
+      if (row.status === 'sent') {
+        return { claimed: false, reason: 'already_sent', logId: row.id };
+      }
+      if (row.status === 'pending' || row.status === 'failed') {
+        return { claimed: true, logId: row.id, isRetry: true };
+      }
+      return { claimed: false, reason: 'already_processed', logId: row.id };
+    }
+
+    const payload = JSON.stringify({
+      customer_name: appointment.customer_name || null,
+      customer_phone: recipientDigits,
+      service_name: appointment.service_name || null,
+      appointment_date: appointment.appointment_date || null,
+      appointment_time: appointment.appointment_time || null,
+      professional_name: appointment.professional_name || null,
+      source: appointment.source || appointment.origin || null,
+    });
+
+    const result = await this.pool.query(
+      `INSERT INTO appointment_notifications (
+        appointment_id, professional_id, company_id, type, channel, recipient, status, payload, created_at
+      ) VALUES ($1, NULL, $2, $3, 'whatsapp', $4, 'pending', $5, CURRENT_TIMESTAMP)
+      ON CONFLICT (company_id, appointment_id, type) WHERE type IN ('reminder_24h', 'reminder_2h') DO NOTHING
+      RETURNING *`,
+      [
+        appointment.id,
+        appointment.company_id,
+        type,
+        recipientDigits,
+        payload,
+      ]
+    );
+
+    if (result.rowCount === 0) {
+      return { claimed: false, reason: 'duplicate_claimed' };
+    }
+
+    return { claimed: true, logId: result.rows[0].id, isRetry: false, logRow: result.rows[0] };
+  }
+
+  async logReminderSkipped(appointment, reason, type = 'reminder_24h', recipientOverride = null) {
+    this.logger.info?.('[NOTIFY] Skipping customer reminder', {
+      appointmentId: appointment?.id || null,
+      type,
+      reason,
+    });
+    if (!appointment?.id || !appointment?.company_id) {
+      return { status: 'skipped', reason };
+    }
+    await this.pool.query(
+      `INSERT INTO appointment_notifications (
+        appointment_id, professional_id, company_id, type, channel, recipient, status, payload, error_message, created_at
+      ) VALUES ($1, NULL, $2, $3, 'whatsapp', $4, 'skipped', $5, $6, CURRENT_TIMESTAMP)
+      ON CONFLICT (company_id, appointment_id, type) WHERE type IN ('reminder_24h', 'reminder_2h') DO UPDATE SET
+        status = EXCLUDED.status,
+        payload = EXCLUDED.payload,
+        error_message = EXCLUDED.error_message`,
+      [
+        appointment.id,
+        appointment.company_id,
+        type,
+        recipientOverride || normalizeWhatsAppDigits(appointment?.customer_phone || appointment?.phone_id || ''),
+        JSON.stringify({ reason, type }),
+        reason,
+      ]
+    );
+    return { status: 'skipped', reason };
+  }
+
+  async notifyReminderEvent(appointmentInput, type = 'reminder_24h', options = {}) {
+    const appointment = await this.loadAppointment(appointmentInput);
+    if (!appointment?.id) {
+      this.logger.info?.('[NOTIFY] Skipping reminder notification: missing appointment', {
+        appointmentId: appointmentInput?.id || null,
+        type,
+      });
+      return { status: 'skipped', reason: 'missing_appointment' };
+    }
+
+    if (!this.isAppointmentEligibleForReminder(appointment)) {
+      this.logger.info?.('[NOTIFY] Skipping reminder: ineligible status', {
+        appointmentId: appointment.id,
+        status: appointment.status,
+        type,
+      });
+      return { status: 'skipped', reason: `ineligible_status:${appointment.status}` };
+    }
+
+    const recipientRaw = appointment.customer_phone || appointment.phone_id || '';
+    const recipientDigits = normalizeWhatsAppDigits(recipientRaw);
+    if (!recipientDigits) {
+      return this.logReminderSkipped(appointment, 'missing_customer_phone', type);
+    }
+    if (!isValidWhatsAppDigits(recipientDigits)) {
+      return this.logReminderSkipped(appointment, 'invalid_customer_phone', type, recipientDigits);
+    }
+
+    const claimResult = await this.claimReminderLog(appointment, recipientDigits, type);
+    if (!claimResult.claimed) {
+      this.logger.info?.('[NOTIFY] Duplicate reminder notification skipped', {
+        appointmentId: appointment.id,
+        type,
+        companyId: appointment.company_id,
+        reason: claimResult.reason,
+      });
+      return { status: 'skipped', reason: claimResult.reason, duplicate: true };
+    }
+
+    const provider = resolveNotificationProvider(this.env);
+    const notificationsEnabled = parseBooleanEnv(
+      this.env.CUSTOMER_REMINDERS_ENABLED ?? this.env.PROFESSIONAL_NOTIFICATIONS_ENABLED,
+      provider !== 'disabled'
+    );
+    const message = type === 'reminder_24h'
+      ? buildReminder24hMessage(appointment)
+      : buildReminder2hMessage(appointment);
+    const requestId = options.requestId || appointmentInput?.requestId || null;
+    const payload = {
+      appointment_id: appointment.id,
+      professional_id: appointment.professional_id || null,
+      professional_name: appointment.professional_name || null,
+      recipient: recipientDigits,
+      message,
+      type,
+      company_id: appointment.company_id,
+    };
+
+    try {
+      if (provider === 'disabled') {
+        await this.markLogAs(claimResult.logId, 'skipped', { provider, reason: 'provider_disabled', payload });
+        return { status: 'skipped', reason: 'provider_disabled' };
+      }
+
+      if (!notificationsEnabled) {
+        await this.markLogAs(claimResult.logId, 'skipped', { provider, error: 'reminders_disabled', payload });
+        this.logger.info?.('[NOTIFY] Customer reminders disabled by config', {
+          appointmentId: appointment.id,
+          type,
+          provider,
+        });
+        return { status: 'skipped', reason: 'reminders_disabled' };
+      }
+
+      if (provider === 'mock') {
+        await this.markLogAs(claimResult.logId, 'sent', { provider, payload, sentAt: new Date().toISOString() });
+        return { status: 'sent', simulated: true };
+      }
+
+      if (provider !== 'whatsapp') {
+        await this.markLogAs(claimResult.logId, 'failed', { provider, error: `unsupported_provider:${provider}`, payload });
+        return { status: 'failed', reason: 'unsupported_provider' };
+      }
+
+      if (hasConfiguredAllowlist(this.env) && !isRecipientAllowed(recipientDigits, this.env)) {
+        await this.markLogAs(claimResult.logId, 'skipped', { provider, error: 'number_not_allowlisted', payload });
+        return { status: 'skipped', reason: 'number_not_allowlisted' };
+      }
+
+      const botResult = await this.sendViaBot(payload, { requestId });
+      await this.markLogAs(claimResult.logId, 'sent', { provider, payload, sentAt: new Date().toISOString() });
+      this.logger.info?.('[NOTIFY] Customer reminder sent', {
+        appointmentId: appointment.id,
+        type,
+        provider,
+        recipient: recipientDigits,
+        botResult,
+      });
+      return { status: 'sent' };
+    } catch (error) {
+      await this.markLogAs(claimResult.logId, 'failed', { provider, error: error.message, payload });
+      this.logger.error('[NOTIFY] Failed to notify customer reminder:', error.message, {
+        appointmentId: appointment.id,
+        type,
+        provider,
+        recipient: recipientDigits,
+      });
+      throw error;
     }
   }
 
@@ -341,7 +654,13 @@ class ProfessionalAppointmentNotificationService {
   }
 
   async loadAppointment(appointmentInput) {
-    if (appointmentInput?.id && appointmentInput?.professional_id !== undefined) {
+    if (
+      appointmentInput?.id &&
+      (appointmentInput?.professional_id !== undefined ||
+        appointmentInput?.customer_phone !== undefined ||
+        appointmentInput?.phone_id !== undefined ||
+        appointmentInput?.status !== undefined)
+    ) {
       return appointmentInput;
     }
 
@@ -563,6 +882,8 @@ module.exports = {
   buildNotificationMessage: buildNewAppointmentMessage,
   buildNewAppointmentMessage,
   buildRescheduledAppointmentMessage,
+  buildReminder24hMessage,
+  buildReminder2hMessage,
   parseBooleanEnv,
   resolveAllowlist,
   resolveNotificationProvider,

@@ -18,6 +18,8 @@ const DEFAULT_BACKOFF = {
 const SUPPORTED_NOTIFICATION_TYPES = new Set([
   'new_appointment',
   'rescheduled_appointment',
+  'reminder_24h',
+  'reminder_2h',
 ]);
 
 const UUID_V4_LIKE_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -74,7 +76,7 @@ function buildNotificationDispatchJobEnvelope({
   companyId,
   notificationType,
   appointmentId,
-  professionalId,
+  professionalId = null,
   requestId = null,
   requestedBy = 'api',
   jobId = null,
@@ -82,10 +84,22 @@ function buildNotificationDispatchJobEnvelope({
   const normalizedCompanyId = requireCompanyId(companyId);
   const normalizedNotificationType = requireNotificationType(notificationType);
   const normalizedAppointmentId = requireEntityId(appointmentId, 'appointmentId');
-  const normalizedProfessionalId = requireEntityId(professionalId, 'professionalId');
   const normalizedRequestedBy = cleanText(requestedBy) || 'api';
   const normalizedRequestId = cleanText(requestId) || null;
-  const resolvedJobId = jobId || `notification:${normalizedNotificationType}:${normalizedCompanyId}:${normalizedAppointmentId}:${normalizedProfessionalId}`;
+
+  let resolvedJobId = jobId;
+  let normalizedProfessionalId = null;
+
+  if (normalizedNotificationType === 'reminder_24h') {
+    resolvedJobId = resolvedJobId || `reminder:24h:${normalizedCompanyId}:${normalizedAppointmentId}`;
+    normalizedProfessionalId = professionalId ? cleanText(professionalId) : null;
+  } else if (normalizedNotificationType === 'reminder_2h') {
+    resolvedJobId = resolvedJobId || `reminder:2h:${normalizedCompanyId}:${normalizedAppointmentId}`;
+    normalizedProfessionalId = professionalId ? cleanText(professionalId) : null;
+  } else {
+    normalizedProfessionalId = requireEntityId(professionalId, 'professionalId');
+    resolvedJobId = resolvedJobId || `notification:${normalizedNotificationType}:${normalizedCompanyId}:${normalizedAppointmentId}:${normalizedProfessionalId}`;
+  }
 
   return {
     jobId: resolvedJobId,
@@ -224,7 +238,7 @@ async function processNotificationDispatchJob({
   const companyId = requireCompanyId(envelope.companyId);
   const notificationType = requireNotificationType(payload.notificationType);
   const appointmentId = requireEntityId(payload.appointmentId, 'appointmentId');
-  const professionalId = requireEntityId(payload.professionalId, 'professionalId');
+  const professionalId = payload.professionalId ? cleanText(payload.professionalId) : null;
   const requestId = cleanText(envelope.requestId) || null;
   const attempts = Number(job?.attemptsMade || 0) + 1;
 

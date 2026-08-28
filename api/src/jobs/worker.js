@@ -100,6 +100,10 @@ async function main() {
           return notificationService.notifyRescheduledAppointment(appointment);
         }
 
+        if (notificationType === 'reminder_24h' || notificationType === 'reminder_2h') {
+          return notificationService.notifyReminderEvent(appointment, notificationType);
+        }
+
         return notificationService.notifyNewAppointment(appointment);
       },
     }),
