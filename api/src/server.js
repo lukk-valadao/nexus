@@ -40,7 +40,6 @@ const {
     settingsParamsSchema,
     settingBodySchema,
     galleryCortesSchema,
-    voucherGenerateSchema,
     containerControlSchema,
     systemControlSchema,
     exportRecipientSchema,
@@ -3099,69 +3098,6 @@ app.post('/api/gallery/cortes', validateBody(galleryCortesSchema), async (req, r
     } catch (err) {
         console.error('Error saving gallery:', err);
         res.status(500).json({ error: 'Failed to save gallery.' });
-    }
-});
-
-// === ROUTES FOR LICENSES (VOUCHERS) ===
-const VOUCHERS_PATH = '/app/keygen/vouchers.json';
-
-app.get('/api/vouchers', async (req, res) => {
-    try {
-        if (!await fs.pathExists(VOUCHERS_PATH)) {
-            return res.json({});
-        }
-        const vouchers = await fs.readJson(VOUCHERS_PATH);
-        res.json(vouchers);
-    } catch (err) {
-        console.error('[VOUCHER ERROR]', err);
-        res.status(500).json({ error: 'Failed to fetch vouchers' });
-    }
-});
-
-app.post('/api/vouchers/generate', validateBody(voucherGenerateSchema), async (req, res) => {
-    const { count, days } = req.body;
-    try {
-        let vouchers = {};
-        if (await fs.pathExists(VOUCHERS_PATH)) {
-            vouchers = await fs.readJson(VOUCHERS_PATH);
-        }
-
-        const prefix = days >= 365 ? 'WB365' : days >= 180 ? 'WB180' : 'WB30';
-        const newKeys = [];
-
-        for (let i = 0; i < count; i++) {
-            const randomPart = crypto.randomBytes(4).toString('hex').toUpperCase();
-            const key = `${prefix}-${randomPart}`;
-            vouchers[key] = {
-                dias: parseInt(days),
-                usada: false,
-                hwid: null,
-                criado_em: new Date().toISOString()
-            };
-            newKeys.push(key);
-        }
-
-        await fs.writeJson(VOUCHERS_PATH, vouchers, { spaces: 2 });
-        res.json({ success: true, count: newKeys.length, keys: newKeys });
-    } catch (err) {
-        console.error('[VOUCHER ERROR]', err);
-        res.status(500).json({ error: 'Failed to generate vouchers' });
-    }
-});
-
-app.delete('/api/vouchers/:key', async (req, res) => {
-    const { key } = req.params;
-    try {
-        if (!await fs.pathExists(VOUCHERS_PATH)) return res.status(404).json({ error: 'No vouchers found' });
-        const vouchers = await fs.readJson(VOUCHERS_PATH);
-        if (!vouchers[key]) return res.status(404).json({ error: 'Voucher not found' });
-        
-        delete vouchers[key];
-        await fs.writeJson(VOUCHERS_PATH, vouchers, { spaces: 2 });
-        res.json({ success: true });
-    } catch (err) {
-        console.error('[VOUCHER ERROR]', err);
-        res.status(500).json({ error: 'Failed to delete voucher' });
     }
 });
 

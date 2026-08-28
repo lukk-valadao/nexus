@@ -189,11 +189,6 @@ const galleryCortesSchema = z.object({
   cortes: z.array(z.record(z.any())).max(100),
 });
 
-const voucherGenerateSchema = z.object({
-  count: z.coerce.number().int().min(1).max(500),
-  days: z.coerce.number().int().min(1).max(3650),
-});
-
 const containerControlSchema = z.object({
   action: z.enum(['start', 'stop', 'restart']),
   companyId: z.string().uuid().optional().nullable(),
@@ -302,7 +297,6 @@ module.exports = {
   settingsParamsSchema,
   settingBodySchema,
   galleryCortesSchema,
-  voucherGenerateSchema,
   containerControlSchema,
   systemControlSchema,
   exportRecipientSchema,
