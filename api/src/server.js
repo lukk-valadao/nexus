@@ -122,14 +122,17 @@ app.use(cors({
         if (allowedOrigins.includes(origin)) {
             return callback(null, true);
         }
-        try {
-            const parsedUrl = new URL(origin);
-            const port = parsedUrl.port || (parsedUrl.protocol === 'https:' ? '443' : '80');
-            if (['8000', '8100', '80', '443'].includes(port)) {
-                return callback(null, true);
+        // No ambiente de desenvolvimento/teste, aceita portas locais
+        if (process.env.NODE_ENV !== 'production') {
+            try {
+                const parsedUrl = new URL(origin);
+                const port = parsedUrl.port || (parsedUrl.protocol === 'https:' ? '443' : '80');
+                if (['8000', '8100', '80', '443'].includes(port)) {
+                    return callback(null, true);
+                }
+            } catch (err) {
+                // Ignora erro de parsing
             }
-        } catch (err) {
-            // Ignora erro de parsing
         }
         return callback(new Error('CORS: Origin não permitida'), false);
     },
@@ -141,10 +144,26 @@ app.use(cors({
 // === RATE LIMITING ===
 const generalLimiter = rateLimit({
     windowMs: 15 * 60 * 1000, // 15 minutos
-    max: 2000,                 // Aumentado para suportar polling e atualizações do dashboard
+    max: 2000,                 // Suporta polling e atualizações do dashboard
     standardHeaders: true,
     legacyHeaders: false,
     message: { error: 'Too many requests. Try again in 15 minutes.' },
+});
+
+const authLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000, // 15 minutos
+    max: 30,                   // 30 tentativas por IP a cada 15 min (brute force protection)
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { error: 'Muitas tentativas de autenticação. Tente novamente em 15 minutos.' },
+});
+
+const registrationLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000, // 15 minutos
+    max: 15,                   // 15 solicitações de cadastro por IP a cada 15 min
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { error: 'Limite de solicitações de cadastro atingido. Tente novamente mais tarde.' },
 });
 
 const exportLimiter = rateLimit({
@@ -1141,7 +1160,7 @@ app.get('/api/public/platform-entry', (req, res) => {
     });
 });
 
-app.post('/api/public/signup', validateBody(companyRegistrationRequestSchema), async (req, res) => {
+app.post('/api/public/signup', registrationLimiter, validateBody(companyRegistrationRequestSchema), async (req, res) => {
     const {
         companyName,
         contactName,
@@ -1239,7 +1258,7 @@ app.post('/api/public/signup', validateBody(companyRegistrationRequestSchema), a
     }
 });
 
-app.post('/api/auth/login', validateBody(authLoginSchema), async (req, res) => {
+app.post('/api/auth/login', authLimiter, validateBody(authLoginSchema), async (req, res) => {
     const { login, password } = req.body;
 
     try {
