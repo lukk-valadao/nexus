@@ -104,3 +104,56 @@ test('BaileysAuthStore keeps tenant and bot instance isolated by default', async
 
   assert.match(store.getAuthDir(), /tenant-42_bot-7$/);
 });
+
+test('BaileysWhatsAppChannel invalidates this.socket on connection close event', async () => {
+  const ev = new EventEmitter();
+  const socket = { ev };
+  const channel = new BaileysWhatsAppChannel({
+    persistConnectionStatus: async () => {},
+  });
+
+  channel.socket = socket;
+  channel.registerSocketListeners(socket);
+
+  assert.equal(channel.socket, socket, 'socket should be assigned initially');
+
+  ev.emit('connection.update', {
+    connection: 'close',
+    lastDisconnect: {
+      error: { output: { statusCode: 500 }, message: 'closed' },
+    },
+  });
+
+  assert.equal(channel.socket, null, 'this.socket should be invalidated to null on close');
+});
+
+test('BaileysWhatsAppChannel race condition safety: late close callback from previous socket does not clear newly replaced socket', async () => {
+  const evA = new EventEmitter();
+  const socketA = { ev: evA };
+
+  const evB = new EventEmitter();
+  const socketB = { ev: evB };
+
+  const channel = new BaileysWhatsAppChannel({
+    persistConnectionStatus: async () => {},
+  });
+
+  // Socket A connects and registers listeners
+  channel.socket = socketA;
+  channel.registerSocketListeners(socketA);
+
+  // New Socket B is instantiated and replaces socket in channel
+  channel.socket = socketB;
+  channel.registerSocketListeners(socketB);
+
+  // Late close event arrives from socket A
+  evA.emit('connection.update', {
+    connection: 'close',
+    lastDisconnect: {
+      error: { output: { statusCode: 500 }, message: 'closed A' },
+    },
+  });
+
+  // socket B must remain preserved because the close came from socket A
+  assert.equal(channel.socket, socketB, 'socket B should remain active and not be cleared by late close from socket A');
+});

@@ -120,7 +120,7 @@ docker exec nexus-db-1 psql -U nexus -d nexus_data -c "select id, name, slug fro
 docker exec nexus-db-1 psql -U nexus -d nexus_data -c "select id, name, email from users where email = 'ops-new@example.com';"
 docker exec nexus-db-1 psql -U nexus -d nexus_data -c "select * from bot_status where company_id = '1f616a7f-717b-4a79-90f5-2ff559c35bc7';"
 ```
-**Resultado:** 0 linhas retornadas para todas as tabelas. 
+**Resultado:** 0 linhas retornadas para todas as tabelas.
 **Conclusão:** O signup **não** criou automaticamente empresa, usuário, bot_status, containers ou cobranças, respeitando os requisitos de isolamento da Fase 8.5.
 
 ---
@@ -186,7 +186,7 @@ docker exec nexus-db-1 psql -U nexus -d nexus_data -c "select * from bot_status 
 # Retorno: 0 linhas
 ```
 
-**Conclusão:** 
+**Conclusão:**
 - A solicitação virou `approved`.
 - A empresa e o usuário manager foram criados com sucesso.
 - A senha temporária fornecida foi persistida corretamente.
@@ -311,7 +311,7 @@ docker exec nexus-db-1 psql -U nexus -d nexus_data -c "select id, company_name, 
 
 ## 8. Pendências e Conclusão
 
-Não existem pendências técnicas ou de isolamento identificadas. 
+Não existem pendências técnicas ou de isolamento identificadas.
 - O fluxo de cadastro manual impede a criação de efeitos colaterais automáticos.
 - A aprovação manual atua perfeitamente provisionando apenas a entidade empresa e seu respectivo usuário gestor (sem bots ou containers).
 - O fallback global para superadmin é puramente informativo, visualmente rotulado e seguro contra vazamentos operacionais para o tenant final.

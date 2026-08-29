@@ -42,7 +42,7 @@ fi
 
 ## 3. Validação Pós-Deploy Automatizada
 
-Para sanar a restrição de firewall da VPS (bloqueio externo à porta 22 de debug direto de IPs não autorizados), a validação pós-deploy foi totalmente incorporada no runner do deployer por meio do script de testes programáticos [production-validation.sh](file:///home/shadows/Dev-Project/_Bots_/nexus/scripts/production-validation.sh). 
+Para sanar a restrição de firewall da VPS (bloqueio externo à porta 22 de debug direto de IPs não autorizados), a validação pós-deploy foi totalmente incorporada no runner do deployer por meio do script de testes programáticos [production-validation.sh](file:///home/shadows/Dev-Project/_Bots_/nexus/scripts/production-validation.sh).
 
 O script executa de dentro do host da VPS as seguintes validações:
 

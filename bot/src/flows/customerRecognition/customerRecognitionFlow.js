@@ -27,15 +27,37 @@ class CustomerRecognitionFlow extends BaseFlow {
 
     // 1. Tratamento de resposta para cliente com agendamento futuro
     if (state === 'has_future_booking') {
-      if (text === '1') {
-        // Opção Reagendar/Cancelar (Exige PIN opcional se cadastrado, mas aqui simulamos transição)
-        session.fluxo_atual = Flows.CUSTOMER_AREA;
-        session.etapa = Stages.MENU; // ou etapa da área do cliente
+      if (text === '1' || ['reagendar', 'cancelar', 'gerenciar', 'alterar', 'desmarcar'].includes(normalized)) {
+        let apt = session.contexto.managing_appointment;
+        if (!apt && context.services?.db) {
+          const companyId = context.configs?.__tenant?.companyId || context.configs?.company?.company_id || null;
+          const activeAppointments = await context.services.db.getUserActiveAppointments(message.from, companyId);
+          if (activeAppointments && activeAppointments.length > 0) {
+            apt = activeAppointments[0];
+            session.contexto.managing_appointment = apt;
+          }
+        }
+
+        session.fluxo_atual = Flows.APPOINTMENT_MANAGEMENT;
+        session.etapa = Stages.GERENCIAR_AGENDAMENTO_ESCOLHA;
         delete session.contexto.recognition_state;
+        delete session.contexto.temp_future_appointment_text;
+
+        const serviceName = apt?.service_name || 'Atendimento';
+        const professionalName = apt?.professional_name || 'Profissional';
+        const dateStr = apt ? new Date(apt.appointment_date).toLocaleDateString('pt-BR') : '';
+        const timeStr = apt ? String(apt.appointment_time).substring(0, 5) : '';
+
         return {
-          responseText: 'Para gerenciar seu agendamento, por favor informe o seu PIN de segurança ou digite menu para voltar.',
-          nextStage: Stages.MENU,
-          nextFlow: Flows.CUSTOMER_AREA
+          responseText: `📅 *Gerenciamento de Agendamento*\n\n` +
+            `Você tem agendado: *${serviceName}* com *${professionalName}*\n` +
+            `📅 *${dateStr}* às *${timeStr}*\n\n` +
+            `O que você deseja fazer?\n\n` +
+            `1 - Reagendar (escolher nova data/hora)\n` +
+            `2 - Cancelar este agendamento\n` +
+            `0 - Voltar ao menu principal`,
+          nextStage: Stages.GERENCIAR_AGENDAMENTO_ESCOLHA,
+          nextFlow: Flows.APPOINTMENT_MANAGEMENT,
         };
       } else if (text === '2') {
         // Novo agendamento separado

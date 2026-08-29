@@ -101,7 +101,7 @@ class RecoveryManager {
 
       this.logger.info?.(`[RECOVERY] Attempting client initialization. Attempt #${this.recoveryAttempts}`);
 
-      this.client.initialize().catch(async (err) => {
+      await this.client.initialize().catch(async (err) => {
         this.logger.error?.(`[RECOVERY] Client initialization failed during recovery attempt #${this.recoveryAttempts}:`, err.message);
         await this.handleFailure('initialize_error');
       });

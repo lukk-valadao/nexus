@@ -129,7 +129,9 @@ class ConfirmationStep {
         id: booking.serviceId, 
         name: booking.serviceName, 
         duration_min: booking.durationMin, 
-        price: booking.price 
+        price: booking.price,
+        total_price: booking.totalPrice || booking.price,
+        items: booking.items || []
       };
 
       // Se "Tanto Faz", o slot real determina qual profissional foi sorteado pela API
@@ -147,8 +149,18 @@ class ConfirmationStep {
       session.etapa = Stages.ASK_MORE_BOOKING;
 
       const formattedDate = booking.slot.date.split('-').reverse().join('/');
+      const isMultiService = Array.isArray(booking.selectedServices) && booking.selectedServices.length > 1;
+
+      let serviceDetails = `Serviço: ${booking.serviceName}\n`;
+      if (isMultiService) {
+        const servicesList = booking.selectedServices.map(
+          (s) => `• ${s.name} (${s.durationMin} min - R$ ${Number(s.price).toFixed(2)})`
+        ).join('\n');
+        serviceDetails = `Serviços:\n${servicesList}\n\n⏱ Duração total: ${booking.durationMin} min\n💰 Valor total: R$ ${Number(booking.totalPrice || booking.price).toFixed(2)}\n`;
+      }
+
       const confirmedText = `✅ Agendamento confirmado com sucesso!\n\n` +
-        `Serviço: ${booking.serviceName}\n` +
+        serviceDetails +
         `Profissional: ${chosenSlot.professionalName}\n` +
         `Data: ${formattedDate}\n` +
         `Hora: ${booking.time}\n\n` +

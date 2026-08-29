@@ -67,7 +67,7 @@ function createWhatsAppClient({
     logger,
     env,
     runtimeDir,
-    authDir: customOptions.authDir,
+    authDir: customOptions.authDir || runtimeConfig?.sessionPath || env.BOT_SESSION_PATH,
     createSocket: customOptions.createSocket,
     authStoreFactory: customOptions.authStoreFactory,
     socketOptions: customOptions.socketOptions,

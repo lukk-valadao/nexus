@@ -2,7 +2,7 @@
 
 ## 1. Resumo Executivo
 
-Este relatório apresenta o inventário completo, a análise de desempenho e a auditoria de isolamento por tenant das consultas de banco de dados do **Nexus**. O objetivo principal desta fase foi mapear gargalos reais e oportunidades de otimização de leitura, visando a futuras arquiteturas com Read Replicas e suporte de multi-tenant em larga escala. 
+Este relatório apresenta o inventário completo, a análise de desempenho e a auditoria de isolamento por tenant das consultas de banco de dados do **Nexus**. O objetivo principal desta fase foi mapear gargalos reais e oportunidades de otimização de leitura, visando a futuras arquiteturas com Read Replicas e suporte de multi-tenant em larga escala.
 
 ### Principais Conclusões:
 1. **Ausência Crítica de Índices para Tenant-Isolation (`company_id`)**: Diversas tabelas transacionais críticas (como [appointments](file:///home/shadows/Dev-Project/_Bots_/nexus/api/migrations/20260615000000_initial_baseline.js), `professionals`, `services`, `products` e `leads`) possuem a coluna `company_id` mas **não têm índices que comecem com ela**. Isso força o PostgreSQL a realizar varreduras sequenciais (`Seq Scan`) para quase todas as listagens do Dashboard e do Bot em ambientes multi-tenant populados.
@@ -22,7 +22,7 @@ graph TD
     A --> C(WhatsApp Bot)
     A --> D(Relatórios)
     A --> E(Administração & Segurança)
-    
+
     B -->|Métricas/Faturamento| F[(Redis Cache / Postgres fallback)]
     C -->|Agendamentos/Sessões| G[(Postgres Direct)]
     D -->|Exportação assíncrona| H[(BullMQ / Postgres PDF)]
@@ -133,15 +133,15 @@ Executamos a medição e análise direta de plano de execução nas duas consult
 A query padrão do Dashboard lê agendamentos agregando itens financeiros e comissões através de um `LEFT JOIN LATERAL` e ordenação por data decrescente.
 
 ```sql
-EXPLAIN ANALYZE 
+EXPLAIN ANALYZE
 SELECT a.*, p.name as professional_name, COALESCE(financial_items.items, '[]'::jsonb) as financial_items
-FROM appointments a 
-LEFT JOIN professionals p ON a.professional_id = p.id 
+FROM appointments a
+LEFT JOIN professionals p ON a.professional_id = p.id
 LEFT JOIN LATERAL (
     SELECT jsonb_agg(jsonb_build_object('id', id, 'gross_amount', gross_amount, 'commission_amount', commission_amount)) as items
-    FROM appointment_financial_items 
+    FROM appointment_financial_items
     WHERE appointment_id = a.id
-) financial_items ON true 
+) financial_items ON true
 WHERE a.company_id = '83c30ebc-3cca-456c-bf03-7c18aeb34a55';
 ```
 

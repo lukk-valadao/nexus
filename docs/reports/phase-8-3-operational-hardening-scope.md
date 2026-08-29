@@ -4,7 +4,7 @@
 
 A Fase 8.2 validou com sucesso o runtime multi-bot em ambiente de laboratório, isolando instâncias através da chave lógica `companyId + botInstanceId`, com armazenamento persistido segregado e portas HTTP internas independentes.
 
-No entanto, a auditoria pós-8.2 concluiu que o sistema ainda opera com um modelo mental de "bot único" no que tange à integração API -> Bot. Para viabilizar um futuro onboarding SaaS seguro, é necessário transformar essas instâncias isoladas em um conjunto administrável, descobrivel e observável. 
+No entanto, a auditoria pós-8.2 concluiu que o sistema ainda opera com um modelo mental de "bot único" no que tange à integração API -> Bot. Para viabilizar um futuro onboarding SaaS seguro, é necessário transformar essas instâncias isoladas em um conjunto administrável, descobrivel e observável.
 
 Este relatório mapeia os pontos de integração direta, avalia os riscos operacionais, propõe uma arquitetura mínima para o **Bot Instance Registry** e **Bot Discovery**, e detalha o plano de execução da Fase 8.3.
 

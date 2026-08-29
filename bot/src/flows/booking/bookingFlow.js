@@ -4,6 +4,8 @@ const BookingService = require('../../services/BookingService');
 const AvailabilityService = require('../../services/AvailabilityService');
 
 const ServiceSelectionStep = require('./steps/ServiceSelectionStep');
+const ComboConfirmationStep = require('./steps/ComboConfirmationStep');
+const ComboRemovalStep = require('./steps/ComboRemovalStep');
 const ProfessionalSelectionStep = require('./steps/ProfessionalSelectionStep');
 const DateSelectionStep = require('./steps/DateSelectionStep');
 const TimeSelectionStep = require('./steps/TimeSelectionStep');
@@ -15,11 +17,13 @@ class BookingFlow extends BaseFlow {
     super();
     this.steps = {
       service: new ServiceSelectionStep(),
+      comboConfirm: new ComboConfirmationStep(),
+      comboRemove: new ComboRemovalStep(),
       professional: new ProfessionalSelectionStep(),
       date: new DateSelectionStep(),
       time: new TimeSelectionStep(),
       confirmation: new ConfirmationStep(),
-      dependent: new DependentSelectionStep()
+      dependent: new DependentSelectionStep(),
     };
   }
 
@@ -42,10 +46,13 @@ class BookingFlow extends BaseFlow {
     // Garante inicialização do contexto do agendamento
     if (!session.contexto.booking) {
       session.contexto.booking = {
+        selectedServices: [],
         serviceId: null,
         serviceName: null,
         durationMin: null,
         price: null,
+        totalPrice: null,
+        items: [],
         professionalId: undefined, // undefined indica que ainda passará pelo passo de escolha
         professionalName: null,
         professionalPreference: 'explicit',
@@ -54,7 +61,7 @@ class BookingFlow extends BaseFlow {
         slot: null,
         bookingFor: session.contexto.pending_booking_for || null,
         dateOptions: [],
-        timeOptions: []
+        timeOptions: [],
       };
     }
 
@@ -70,7 +77,7 @@ class BookingFlow extends BaseFlow {
         dateOptions = await availabilityService.getAvailableDates({
           service,
           professionalId: booking.professionalId,
-          limit: 5
+          limit: 5,
         });
       } catch (e) {
         console.error('[BookingFlow] Falha ao obter datas para atalho recorrente:', e.message);
@@ -82,11 +89,12 @@ class BookingFlow extends BaseFlow {
         delete session.contexto.booking;
         session.etapa = Stages.MENU;
         session.fluxo_atual = null;
-        const emptyMsg = context.configs?.flows?.booking?.empty_slots_message || 'No momento não encontrei horários livres para essa opção. Quer tentar outra data ou outro profissional?';
+        const emptyMsg = context.configs?.flows?.booking?.empty_slots_message ||
+          'No momento não encontrei horários livres para essa opção. Quer tentar outra data ou outro profissional?';
         return {
           responseText: emptyMsg,
           nextStage: Stages.MENU,
-          nextFlow: null
+          nextFlow: null,
         };
       }
 
@@ -96,7 +104,7 @@ class BookingFlow extends BaseFlow {
       return {
         responseText: prompt,
         nextStage: Stages.AGUARDANDO_DATA,
-        nextFlow: Flows.BOOKING
+        nextFlow: Flows.BOOKING,
       };
     }
 
@@ -105,6 +113,12 @@ class BookingFlow extends BaseFlow {
     switch (session.etapa) {
       case Stages.AGUARDANDO_SERVICO:
         step = this.steps.service;
+        break;
+      case Stages.AGUARDANDO_CONFIRMACAO_COMBO:
+        step = this.steps.comboConfirm;
+        break;
+      case Stages.AGUARDANDO_REMOCAO_SERVICO_COMBO:
+        step = this.steps.comboRemove;
         break;
       case Stages.AGUARDANDO_PROFISSIONAL:
         step = this.steps.professional;
@@ -138,7 +152,7 @@ class BookingFlow extends BaseFlow {
       return {
         responseText: result.messageToSend,
         nextStage: session.etapa,
-        nextFlow: Flows.BOOKING
+        nextFlow: Flows.BOOKING,
       };
     } else if (result.status === 'completed') {
       session.etapa = result.nextStep || Stages.MENU;
@@ -146,7 +160,7 @@ class BookingFlow extends BaseFlow {
       return {
         responseText: result.messageToSend,
         nextStage: session.etapa,
-        nextFlow: null
+        nextFlow: null,
       };
     } else {
       // Fallback/Erro
@@ -155,7 +169,7 @@ class BookingFlow extends BaseFlow {
       return {
         responseText: result.messageToSend || 'Ocorreu um erro ao processar seu agendamento. Retornando ao menu.',
         nextStage: session.etapa,
-        nextFlow: null
+        nextFlow: null,
       };
     }
   }

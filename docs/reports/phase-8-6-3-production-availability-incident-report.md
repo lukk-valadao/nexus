@@ -14,7 +14,7 @@ Este relatório detalha a análise do incidente que causou a falha do workflow *
 A falha foi provocada por dois problemas técnicos independentes na camada de automação e validação pós-deploy introduzidos nas atualizações recentes da esteira:
 
 ### Causa 1: Expansão de Variáveis Omitida em Sessão SSH Remota
-* **Mecanismo de Falha:** Para evitar a expansão local de variáveis internas da VPS pelo runner do GitHub Actions, o bloco heredoc do SSH foi modificado de `<<EOF` para `<<'EOF'` (com aspas simples). 
+* **Mecanismo de Falha:** Para evitar a expansão local de variáveis internas da VPS pelo runner do GitHub Actions, o bloco heredoc do SSH foi modificado de `<<EOF` para `<<'EOF'` (com aspas simples).
 * **Efeito:** A variável `${{ secrets.NEXUS_DEPLOY_PATH }}` (injetada no escopo local do runner) deixou de ser expandida antes do envio à VPS. O interpretador remoto da VPS recebeu literalmente o comando `cd "$NEXUS_DEPLOY_PATH"`.
 * **Resultado:** Como a variável `$NEXUS_DEPLOY_PATH` não existia no escopo de ambiente do shell remoto da VPS, ela expandiu para vazio (`cd ""`), o que falhou instantaneamente. Sob a diretiva `set -euo pipefail`, o script abortou imediatamente a execução do deploy.
 

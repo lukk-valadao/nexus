@@ -50,6 +50,22 @@ test('buildInternalApiKeyRegistry falls back to ADMIN_API_KEY scopes', () => {
   assert.deepEqual(registry[0].scopes, ['internal.notify', 'appointments.write']);
 });
 
+test('buildInternalApiKeyRegistry registers INTERNAL_API_KEY with default scopes', () => {
+  const registry = buildInternalApiKeyRegistry({
+    INTERNAL_API_KEY: 'internal-secret',
+  });
+
+  assert.equal(registry.length, 1);
+  assert.equal(registry[0].name, 'internal_api_key');
+  assert.equal(registry[0].key, 'internal-secret');
+  assert.deepEqual(registry[0].scopes, [
+    'internal.notify',
+    'internal.professionals.authenticate',
+    'internal.professionals.finance.read',
+    'appointments.write',
+  ]);
+});
+
 test('tenant auth resolves req.tenant from JWT company_id', () => {
   const token = jwt.sign(
     { id: 'user-1', role: 'manager', company_id: 'company-1' },

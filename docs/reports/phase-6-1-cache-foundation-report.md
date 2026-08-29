@@ -1,7 +1,7 @@
 # Relatório de Conclusão — Fase 6.1: Cache Foundation
 
 ## Resumo das Alterações
-A Fase 6.1 estabeleceu com sucesso a fundação de infraestrutura de cache Redis estruturado e seguro para o ecossistema Nexus. O foco principal foi garantir o isolamento estrito de tenants, prevenção de concorrência espúria durante reprocessamento de dados (através de flags de rebuild) e centralização da estratégia de expiração (TTL). 
+A Fase 6.1 estabeleceu com sucesso a fundação de infraestrutura de cache Redis estruturado e seguro para o ecossistema Nexus. O foco principal foi garantir o isolamento estrito de tenants, prevenção de concorrência espúria durante reprocessamento de dados (através de flags de rebuild) e centralização da estratégia de expiração (TTL).
 
 Nenhuma alteração funcional foi introduzida no Dashboard ou em endpoints de produção existentes, mantendo a retrocompatibilidade intacta.
 

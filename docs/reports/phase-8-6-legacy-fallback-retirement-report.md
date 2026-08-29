@@ -64,5 +64,5 @@ Para centralizar o tráfego de mensageria e garantir conformidade com as regras 
 O container legado `nexus-bot-1` encontra-se inativo/parado em ambiente local e produção. O sistema principal do Nexus (incluindo onboarding, login, signup, painel administrativo, configurações e agendamentos) continua perfeitamente operacional e estável sem nenhuma dependência ativa deste container.
 
 ### Recomendação de Aposentadoria Física
-Como todas as barreiras de mensageria foram endurecidas na Fase 8.6, o tráfego legado de fallback está 100% sob controle e desativado. 
+Como todas as barreiras de mensageria foram endurecidas na Fase 8.6, o tráfego legado de fallback está 100% sob controle e desativado.
 **Recomenda-se remover fisicamente o container `nexus-bot-1` e suas configurações de volume associadas na próxima fase (Fase 8.7)**, finalizando de vez o legado do bot unificado no Nexus.

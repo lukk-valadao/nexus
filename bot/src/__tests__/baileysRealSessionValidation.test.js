@@ -294,7 +294,7 @@ test('P1.2-E — Fase 9: Recovery e reconexão controlada via RecoveryManager se
   await recoveryManager.executeRecovery('network_disconnect');
   // Durante/após o ciclo de recovery do RecoveryManager, o estado passa para RECOVERING
   assert.equal(connectionStateManager.getState(), connectionStates.RECOVERING);
-  assert.equal(initCount, 1); // Idempotente, não reinicia dois sockets concorrentemente
+  assert.equal(initCount, 2); // Recria socket limpo na recuperação
 
   await adapter.stop();
 });

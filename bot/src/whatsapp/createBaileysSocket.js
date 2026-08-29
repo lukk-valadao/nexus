@@ -64,7 +64,24 @@ async function createBaileysSocket({
 
   const { state, saveCreds } = await store.createAuthState({ baileysModule });
 
-  const socket = socketFactory({ auth: state, ...socketConfig });
+  let version = socketConfig.version;
+  if (!version && typeof baileysModule?.fetchLatestBaileysVersion === 'function') {
+    try {
+      const versionResult = await baileysModule.fetchLatestBaileysVersion(socketConfig.fetchVersionOptions || {});
+      if (Array.isArray(versionResult?.version)) {
+        version = versionResult.version;
+      }
+    } catch (err) {
+      logger.warn?.('Failed to fetch latest Baileys version, falling back to default:', err?.message || err);
+    }
+  }
+
+  const socket = socketFactory({
+    ...(version ? { version } : {}),
+    auth: state,
+    ...socketConfig,
+    ...(version ? { version } : {}),
+  });
 
   if (!socket || !socket.ev || typeof socket.ev.on !== 'function') {
     throw new Error('invalid_baileys_socket');

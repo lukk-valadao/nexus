@@ -1156,6 +1156,37 @@ class DatabaseService {
             throw error;
         }
     }
+
+    async rescheduleAppointment(appointmentId, { appointment_date, appointment_time, end_time, duration_min, professional_id }, companyId = null) {
+        try {
+            const resolvedCompanyId = await this._resolveCompanyId(companyId);
+            if (!resolvedCompanyId) return null;
+
+            const axios = require('axios');
+            const apiBaseUrl = this._getInternalApiBaseUrl();
+
+            const payload = {
+                appointment_date,
+                appointment_time,
+                end_time,
+                duration_min,
+                professional_id
+            };
+
+            const response = await axios.patch(
+                `${apiBaseUrl}/api/appointments/${appointmentId}`,
+                payload,
+                {
+                    headers: this._buildInternalApiHeaders(resolvedCompanyId)
+                }
+            );
+
+            return response.data;
+        } catch (error) {
+            console.error('Erro ao reagendar agendamento:', error.response?.data || error.message);
+            throw error;
+        }
+    }
 }
 
 module.exports = new DatabaseService();

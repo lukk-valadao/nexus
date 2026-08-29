@@ -8,6 +8,9 @@ const OnboardingFlow = require('../flows/onboarding/onboardingFlow');
 const BookingFlow = require('../flows/booking/bookingFlow');
 const ProfessionalFlow = require('../flows/professionalArea/professionalFlow');
 const CustomerRecognitionFlow = require('../flows/customerRecognition/customerRecognitionFlow');
+const AppointmentManagementFlow = require('../flows/appointmentManagement/appointmentManagementFlow');
+const CancellationFlow = require('../flows/cancellation/cancellationFlow');
+const RescheduleFlow = require('../flows/reschedule/rescheduleFlow');
 
 class ConversationStateMachine {
   constructor() {
@@ -15,7 +18,10 @@ class ConversationStateMachine {
       [Flows.ONBOARDING]: new OnboardingFlow(),
       [Flows.BOOKING]: new BookingFlow(),
       [Flows.PROFESSIONAL]: new ProfessionalFlow(),
-      [Flows.CUSTOMER_RECOGNITION]: new CustomerRecognitionFlow()
+      [Flows.CUSTOMER_RECOGNITION]: new CustomerRecognitionFlow(),
+      [Flows.APPOINTMENT_MANAGEMENT]: new AppointmentManagementFlow(),
+      [Flows.CANCELLATION]: new CancellationFlow(),
+      [Flows.RESCHEDULE]: new RescheduleFlow(),
     };
   }
 
@@ -25,7 +31,7 @@ class ConversationStateMachine {
    * @returns {Object|null} Handler do fluxo correspondente.
    */
   getFlowHandler(session) {
-    if (session.fluxo_atual) {
+    if (session.fluxo_atual && this.flows[session.fluxo_atual]) {
       return this.flows[session.fluxo_atual];
     }
 
@@ -40,6 +46,25 @@ class ConversationStateMachine {
       return this.flows[Flows.CUSTOMER_RECOGNITION];
     }
 
+    if (session.etapa === Stages.GERENCIAR_AGENDAMENTO_ESCOLHA) {
+      session.fluxo_atual = Flows.APPOINTMENT_MANAGEMENT;
+      return this.flows[Flows.APPOINTMENT_MANAGEMENT];
+    }
+
+    if (session.etapa === Stages.CANCEL_CONFIRMACAO) {
+      session.fluxo_atual = Flows.CANCELLATION;
+      return this.flows[Flows.CANCELLATION];
+    }
+
+    if ([
+      Stages.RESCHEDULE_DATA,
+      Stages.RESCHEDULE_HORA,
+      Stages.RESCHEDULE_CONFIRMACAO
+    ].includes(session.etapa)) {
+      session.fluxo_atual = Flows.RESCHEDULE;
+      return this.flows[Flows.RESCHEDULE];
+    }
+
     if (session.etapa === Stages.AUTENTICACAO_PRO || session.etapa === Stages.SUBMENU_PRO || session.etapa === Stages.RETORNO_PRO) {
       session.fluxo_atual = Flows.PROFESSIONAL;
       return this.flows[Flows.PROFESSIONAL];
@@ -47,6 +72,8 @@ class ConversationStateMachine {
 
     if ([
       Stages.AGUARDANDO_SERVICO,
+      Stages.AGUARDANDO_CONFIRMACAO_COMBO,
+      Stages.AGUARDANDO_REMOCAO_SERVICO_COMBO,
       Stages.AGUARDANDO_PROFISSIONAL,
       Stages.AGUARDANDO_DATA,
       Stages.AGUARDANDO_HORA,

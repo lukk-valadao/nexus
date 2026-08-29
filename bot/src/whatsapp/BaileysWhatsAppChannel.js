@@ -82,6 +82,9 @@ class BaileysWhatsAppChannel {
   }
 
   resolveAuthDir() {
+    if (this.env.BOT_SESSION_PATH) {
+      return path.resolve(this.env.BOT_SESSION_PATH);
+    }
     const companyId = String(this.env.COMPANY_ID || this.env.COMPANY || 'default-company');
     const botInstanceId = String(this.env.BOT_INSTANCE_ID || this.env.BOT_ID || 'default-instance');
     return path.join(this.runtimeDir, 'data', 'baileys', `${companyId}_${botInstanceId}`);
@@ -176,7 +179,11 @@ class BaileysWhatsAppChannel {
       throw new Error('invalid_baileys_socket');
     }
 
-    if (this.socketListeners.length > 0) return;
+    if (this._currentListeningSocket && this._currentListeningSocket !== socket) {
+      this.detachSocketListeners(this._currentListeningSocket);
+    } else if (this.socketListeners.length > 0 && this._currentListeningSocket === socket) {
+      return;
+    }
 
     const onMessageListener = async (payload = {}) => {
       const messages = Array.isArray(payload.messages) ? payload.messages : [];
@@ -219,6 +226,9 @@ class BaileysWhatsAppChannel {
 
       if (update.connection === 'close') {
         const next = mapDisconnectToConnectionState(update);
+        if (this.socket === socket) {
+          this.socket = null;
+        }
         this.qrManager.clearQR();
         this.status = next.state;
         this._applyConnectionState(next.state, {
@@ -236,24 +246,33 @@ class BaileysWhatsAppChannel {
     socket.ev.on('messages.upsert', onMessageListener);
     socket.ev.on('connection.update', onConnectionListener);
 
+    this._currentListeningSocket = socket;
     this.socketListeners = [
       { eventName: 'messages.upsert', listener: onMessageListener },
       { eventName: 'connection.update', listener: onConnectionListener },
     ];
   }
 
-  detachSocketListeners(socket) {
-    if (!socket?.ev || this.socketListeners.length === 0) return;
+  detachSocketListeners(socket = this._currentListeningSocket) {
+    const targetSocket = socket || this._currentListeningSocket;
+    if (!targetSocket?.ev || this.socketListeners.length === 0) {
+      this.socketListeners = [];
+      this._currentListeningSocket = null;
+      return;
+    }
 
     for (const { eventName, listener } of this.socketListeners) {
-      if (typeof socket.ev.off === 'function') {
-        socket.ev.off(eventName, listener);
-      } else if (typeof socket.ev.removeListener === 'function') {
-        socket.ev.removeListener(eventName, listener);
+      if (typeof targetSocket.ev.off === 'function') {
+        targetSocket.ev.off(eventName, listener);
+      } else if (typeof targetSocket.ev.removeListener === 'function') {
+        targetSocket.ev.removeListener(eventName, listener);
       }
     }
 
     this.socketListeners = [];
+    if (this._currentListeningSocket === targetSocket) {
+      this._currentListeningSocket = null;
+    }
   }
 
   async start() {
@@ -281,7 +300,15 @@ class BaileysWhatsAppChannel {
 
   async stop() {
     if (!this.socket) return null;
-    this.detachSocketListeners(this.socket);
+    const targetSocket = this.socket;
+    this.detachSocketListeners(targetSocket);
+    try {
+      if (typeof targetSocket.end === 'function') {
+        targetSocket.end(undefined);
+      } else if (typeof targetSocket.ws?.close === 'function') {
+        targetSocket.ws.close();
+      }
+    } catch (_) {}
     this.qrManager.clearQR();
     this.status = 'stopped';
     this.socket = null;

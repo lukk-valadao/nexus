@@ -37,8 +37,8 @@ Abaixo estão as medições executadas no banco de testes sob o tenant de teste 
 ### 3.1. Consulta de Agendamentos e Clientes (Bot & Dashboard)
 ```sql
 SELECT a.*, p.name as professional_name
-FROM appointments a 
-LEFT JOIN professionals p ON a.professional_id = p.id 
+FROM appointments a
+LEFT JOIN professionals p ON a.professional_id = p.id
 WHERE a.company_id = '83c30ebc-3cca-456c-bf03-7c18aeb34a55';
 ```
 

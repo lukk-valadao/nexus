@@ -1,6 +1,6 @@
 # Auditoria Pré-Fase 6: company_operational_metrics
 
-**Data**: 2026-06-18  
+**Data**: 2026-06-18
 **Escopo**: Validação da tabela, índices, payloads, estratégias de atualização, consumo e plano de cache para Fase 6
 
 ---
@@ -69,13 +69,13 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_company_operational_metrics_uniq
 **Recomendação Imediata**:
 ```sql
 -- Fase 6 de preparação
-CREATE INDEX idx_company_operational_metrics_company_id 
+CREATE INDEX idx_company_operational_metrics_company_id
   ON company_operational_metrics(company_id);
 
-CREATE INDEX idx_company_operational_metrics_date 
+CREATE INDEX idx_company_operational_metrics_date
   ON company_operational_metrics(date DESC);
 
-CREATE INDEX idx_company_operational_metrics_updated_at 
+CREATE INDEX idx_company_operational_metrics_updated_at
   ON company_operational_metrics(company_id, updated_at DESC);
 ```
 
@@ -152,8 +152,8 @@ Cada registro `data` JSONB contém:
 
 ### 4.1 Mecanismo: Async Job via BullMQ
 
-**Fila**: `metrics.aggregate`  
-**Job Name**: `metrics_aggregate`  
+**Fila**: `metrics.aggregate`
+**Job Name**: `metrics_aggregate`
 **Worker**: Processa via `api/src/jobs/metricsAggregateJobs.js`
 
 ### 4.2 Fluxo de Atualização
@@ -234,7 +234,7 @@ await pool.query(
 
 ### 5.1 Endpoint Atual
 
-**Rota**: `GET /api/metrics`  
+**Rota**: `GET /api/metrics`
 **Middleware**: `requireTenantCompanyId(req, res)` (tenant context obrigatório)
 
 ### 5.2 Código (api/src/server.js:2537)
@@ -451,7 +451,7 @@ async function invalidateMetricsCache(redis, companyId, date) {
     `tenant:${companyId}:metrics:range:*`,
     `tenant:${companyId}:metrics:summary:*`
   ];
-  
+
   for (const pattern of keys) {
     if (pattern.includes('*')) {
       const results = await redis.keys(pattern);
@@ -460,7 +460,7 @@ async function invalidateMetricsCache(redis, companyId, date) {
       await redis.del(pattern);
     }
   }
-  
+
   console.log(`[CACHE_INVALIDATION] Metrics for ${companyId} on ${date} invalidated`);
 }
 ```
@@ -500,30 +500,30 @@ async function invalidateMetricsCache(redis, companyId, date) {
 ```javascript
 async function getMetricsForDate(pool, redis, companyId, date) {
   const cacheKey = `tenant:${companyId}:metrics:daily:${date}`;
-  
+
   // 1. Tentar cache
   const cached = await redis.get(cacheKey);
   if (cached) {
     console.log(`[CACHE_HIT] ${cacheKey}`);
     return JSON.parse(cached);
   }
-  
+
   // 2. Query banco
   const result = await pool.query(
-    `SELECT id, date, metric_type, data, updated_at 
-     FROM company_operational_metrics 
+    `SELECT id, date, metric_type, data, updated_at
+     FROM company_operational_metrics
      WHERE company_id = $1 AND date = $2 AND metric_type = 'daily'`,
     [companyId, date]
   );
-  
+
   const record = result.rows[0] || null;
-  
+
   // 3. Cachear se encontrado
   if (record) {
     await redis.setex(cacheKey, 3600, JSON.stringify(record));
     console.log(`[CACHE_SET] ${cacheKey}`);
   }
-  
+
   return record;
 }
 ```
@@ -552,9 +552,9 @@ CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_com_op_metrics_updated_at
   ON company_operational_metrics(company_id, updated_at DESC);
 
 -- Validação
-SELECT 
-  schemaname, tablename, indexname 
-FROM pg_indexes 
+SELECT
+  schemaname, tablename, indexname
+FROM pg_indexes
 WHERE tablename = 'company_operational_metrics'
 ORDER BY indexname;
 ```
@@ -565,16 +565,16 @@ ORDER BY indexname;
 
 ### Estado Atual (Fase 5.3)
 
-✓ Tabela `company_operational_metrics` criada e populada via job async  
-✓ Índice único `(company_id, date, metric_type)` garante deduplicação  
-✓ Estrutura JSONB flexível permite evolução sem migrações  
-✓ Payload pequeno (~1.3 KB/dia/tenant) é escalável  
-✓ UPSERT strategy torna agregação idempotente  
+✓ Tabela `company_operational_metrics` criada e populada via job async
+✓ Índice único `(company_id, date, metric_type)` garante deduplicação
+✓ Estrutura JSONB flexível permite evolução sem migrações
+✓ Payload pequeno (~1.3 KB/dia/tenant) é escalável
+✓ UPSERT strategy torna agregação idempotente
 
-❌ `/api/metrics` ainda consome tabela legacy (`metrics`)  
-❌ Sem índices auxiliares → risco de queries lentas  
-❌ Sem cache Redis integrado  
-❌ Sem mecanismo claro de disparo (cron/manual/event)  
+❌ `/api/metrics` ainda consome tabela legacy (`metrics`)
+❌ Sem índices auxiliares → risco de queries lentas
+❌ Sem cache Redis integrado
+❌ Sem mecanismo claro de disparo (cron/manual/event)
 
 ### Readiness para Fase 6
 

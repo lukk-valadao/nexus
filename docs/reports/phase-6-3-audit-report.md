@@ -16,7 +16,7 @@ Todas as mutações originadas através da API REST administrativa (Express HTTP
 - **Itens e Preços**: `POST /api/appointments/:id/items` (via `addAppointmentItem` em `server.js` - Coberto)
 
 **Fechamento do Gap da Auditoria (WhatsApp Chatbot)**:
-Anteriormente, o cancelamento direto via chatbot executava um `UPDATE` de SQL cru direto no banco de dados. 
+Anteriormente, o cancelamento direto via chatbot executava um `UPDATE` de SQL cru direto no banco de dados.
 O método `cancelAppointment` no arquivo [DatabaseService.js](file:///home/shadows/Dev-Project/_Bots_/nexus/bot/src/services/DatabaseService.js#L970) foi reestruturado para chamar o endpoint Express `PATCH /api/appointments/:id/status` via chamada HTTP autenticada. Deste modo, o cancelamento pelo chatbot segue o **exato mesmo fluxo** de negócio que o painel administrativo/dashboard:
 1. Executa as validações da API.
 2. Limpa lançamentos financeiros órfãos para evitar registros inconsistentes.
@@ -29,7 +29,7 @@ O método `cancelAppointment` no arquivo [DatabaseService.js](file:///home/shado
 ## 2. Existe algum endpoint que altera `appointment_date`, `status` ou `appointment_financial_items` sem chamar `metricsInvalidationService`?
 
 **Não.**
-Com a migração do método `cancelAppointment` do chatbot para consumir o endpoint unificado do Express, todas as escritas relevantes sobre `appointments` e `appointment_financial_items` estão vinculadas aos gatilhos de invalidação. 
+Com a migração do método `cancelAppointment` do chatbot para consumir o endpoint unificado do Express, todas as escritas relevantes sobre `appointments` e `appointment_financial_items` estão vinculadas aos gatilhos de invalidação.
 
 ---
 
@@ -43,6 +43,6 @@ A auditoria em todos os arquivos sob a pasta `api/src/jobs/` confirmou que nenhu
 ## 4. Existe alguma rota administrativa que altera preços ou comissões sem invalidar métricas?
 
 **Sim, por design.**
-As rotas administrativas de catálogo (`PUT /api/services/:id`, `PUT /api/professionals/:id`, `PUT /api/products/:id`) alteram preços e comissões padrões do catálogo. Elas não chamam a invalidação pois os preços históricos e comissões já calculados de comandas passadas são persistidos de forma estática na tabela `appointment_financial_items` no momento exato em que são finalizados/concluídos. 
+As rotas administrativas de catálogo (`PUT /api/services/:id`, `PUT /api/professionals/:id`, `PUT /api/products/:id`) alteram preços e comissões padrões do catálogo. Elas não chamam a invalidação pois os preços históricos e comissões já calculados de comandas passadas são persistidos de forma estática na tabela `appointment_financial_items` no momento exato em que são finalizados/concluídos.
 
 Alterações cadastrais não afetam dados passados e são aplicadas somente em fechamentos futuros, que naturalmente disparam a invalidação ao atingirem o status `completed`.

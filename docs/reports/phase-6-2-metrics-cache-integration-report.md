@@ -1,7 +1,7 @@
 # Relatório de Conclusão — Fase 6.2: Metrics Cache Integration
 
 ## Resumo Técnico
-A Fase 6.2 conectou com sucesso a infraestrutura de cache Redis construída na Fase 6.1 ao fluxo produtivo de leitura e processamento de métricas operacionais do Nexus. 
+A Fase 6.2 conectou com sucesso a infraestrutura de cache Redis construída na Fase 6.1 ao fluxo produtivo de leitura e processamento de métricas operacionais do Nexus.
 
 A partir desta entrega, o endpoint `GET /api/metrics` consome os dados consolidados da tabela `company_operational_metrics` e se beneficia do cache Redis de forma transparente. O contrato HTTP legado de resposta foi integralmente mantido, permitindo que o frontend continue exibindo o gráfico e os cards do painel (como se estivesse consultando a tabela antiga de interações do chatbot, mas exibindo métricas operacionais e financeiras de agendamentos).
 

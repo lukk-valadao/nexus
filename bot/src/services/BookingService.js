@@ -68,7 +68,8 @@ class BookingService {
       end_time: slot.end,
       duration_min: service.duration_min || service.duracao_min,
       price: service.price || service.valor || 0,
-      total_price: service.price || service.valor || 0,
+      items: service.items || [],
+      total_price: service.total_price || service.price || service.valor || 0,
       source: 'whatsapp',
       notes,
       company_id: companyId

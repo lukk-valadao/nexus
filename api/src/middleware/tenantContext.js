@@ -54,7 +54,15 @@ function buildInternalApiKeyRegistry(env = process.env) {
     }
   }
 
-  if (registry.length === 0 && env.ADMIN_API_KEY) {
+  if (env.INTERNAL_API_KEY && !registry.some((entry) => entry.key === String(env.INTERNAL_API_KEY))) {
+    registry.push({
+      name: 'internal_api_key',
+      key: String(env.INTERNAL_API_KEY),
+      scopes: parseScopeList(env.INTERNAL_API_KEY_SCOPES || DEFAULT_ADMIN_API_KEY_SCOPES),
+    });
+  }
+
+  if (env.ADMIN_API_KEY && !registry.some((entry) => entry.key === String(env.ADMIN_API_KEY))) {
     registry.push({
       name: 'admin_api_key',
       key: String(env.ADMIN_API_KEY),
