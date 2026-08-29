@@ -48,6 +48,7 @@ backups/
 *.backup
 *.sqlite
 *.sqlite3
+*.sha256
 
 # ====== WHATSAPP SESSIONS ======
 bot/.nexus_wwebjs_auth/
