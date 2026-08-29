@@ -40,6 +40,8 @@ pgdata/
 *.tmp
 .backup/
 *.bak
+.deploy_snapshots/
+deploy_snapshots/
 
 # ====== DATABASE / BACKUPS ======
 backups/
